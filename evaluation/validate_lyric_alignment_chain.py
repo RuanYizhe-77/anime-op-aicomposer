@@ -1,4 +1,4 @@
-"""Validate Demucs/VAD/Whisper lyric-adherence on one saved option."""
+"""Validate Demucs/VAD/Whisper lyric-adherence on one saved candidate."""
 
 from __future__ import annotations
 

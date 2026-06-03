@@ -15,7 +15,7 @@ This is a research prototype, not a product.
 - **Reviews itself on two layers.**
   - A **pure-code objective reviewer** is the hard pass/fail gate: it is deterministic (same input → same score) and reproducible. It scores narrative arc, hook, musical soundness, emotional congruence, and vocal/lyric delivery.
   - An **LLM critic is advisory only** — it offers suggestions but never decides pass/fail.
-- **Searches by evolution.** Each round generates several samples plus one bold "inspiration mutation"; the best-scoring sample is kept (elitism), so quality only rises across rounds.
+- **Searches by evolution.** Each round generates several candidates plus one bold "inspiration mutation"; the best-scoring candidate is kept (elitism), so quality only rises across rounds.
 - **Leaves an evidence trail.** Each run writes the brief, the plan, the per-round scores, a radar chart, a loop curve, the chosen audio, and a `CHAIN.md` that walks through the whole decision path.
 
 See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the full pipeline and scoring design.

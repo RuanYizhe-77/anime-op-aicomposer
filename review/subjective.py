@@ -25,8 +25,9 @@ except ModuleNotFoundError:  # pragma: no cover - env-dependent fallback.
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:8000/v1"
 DEFAULT_DIRECTOR_MODEL = "Qwen2.5-32B-Instruct"
-DEFAULT_MUSICQA_MODEL_DIR = "${MODEL_DIR}/models/Qwen2-Audio-7B-Instruct"
-DEFAULT_HF_HOME = "${MODEL_DIR}/hf_cache"
+_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "models"))
+DEFAULT_MUSICQA_MODEL_DIR = str(_MODEL_DIR / "models" / "Qwen2-Audio-7B-Instruct")
+DEFAULT_HF_HOME = str(_MODEL_DIR / "hf_cache")
 _MUSICQA_CACHE: dict[tuple[str, str | None], tuple[Any, Any, str]] = {}
 
 
@@ -62,10 +63,10 @@ def load_json(path: Path) -> dict[str, Any]:
 
 def extract_json(text: str) -> dict[str, Any]:
     fenced = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
-    options = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
-    for option in options:
+    candidates = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
+    for candidate in candidates:
         try:
-            return json.loads(option.strip())
+            return json.loads(candidate.strip())
         except json.JSONDecodeError:
             continue
     raise ValueError(f"could not parse JSON from judge output:\n{text}")
@@ -195,7 +196,7 @@ def load_music_description(path: Path) -> MusicDescription:
 
 
 JUDGE_SYSTEM_PROMPT = """You are an anime opening music director.
-Your job is to give advisory critique for a generated opening-theme option.
+Your job is to give advisory critique for a generated opening-theme candidate.
 The deterministic objective reviewer is the hard verifier; do not replace its score.
 Judge only whether the musical description seems to fit the intended story/music plan and suggest concrete, parameterized generator-control changes."""
 
@@ -259,7 +260,7 @@ def build_judge_prompt(objective: dict[str, Any], a1_text: str, a2: MusicDescrip
     plan_json = json.dumps(plan, separators=(",", ":"))
     return f"""{FEW_SHOT}
 
-Now review this option. Route: {route}.
+Now review this candidate. Route: {route}.
 
 PLAN JSON: {plan_json}
 

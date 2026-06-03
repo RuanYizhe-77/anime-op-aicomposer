@@ -8,7 +8,7 @@
       "type": "backend_artifact_reject",
       "source": "outputs/acestep_v100_jp_probe/manifest.json",
       "plan": "Japanese anime OP with a structured verse -> pre-chorus -> chorus arc.",
-      "feature_text": "All options are constant saturated audio: clipping_ratio=1.0, tempo_bpm=0.0, energy_curve_std=0.0001, artifact_sanity_pass=false.",
+      "feature_text": "All candidates are constant saturated audio: clipping_ratio=1.0, tempo_bpm=0.0, energy_curve_std=0.0001, artifact_sanity_pass=false.",
       "good_critique": {
         "arc": {
           "verdict": "mismatch",
@@ -20,7 +20,7 @@
         },
         "soundness": {
           "verdict": "mismatch",
-          "reason": "The option is a backend artifact, not song audio."
+          "reason": "The candidate is a backend artifact, not song audio."
         },
         "fix": {
           "control": "backend_mode",

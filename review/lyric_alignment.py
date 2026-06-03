@@ -2,7 +2,7 @@
 
 This module is part of the deterministic measurement layer. It may call fixed
 extractors (Demucs and faster-whisper), but it never asks an LLM to judge a
-option.
+candidate.
 """
 
 from __future__ import annotations
@@ -23,6 +23,9 @@ import numpy as np
 import soundfile as sf
 
 from compose.lyrics import LyricLine, katakana_to_hiragana, mora_tokens
+
+
+_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "models"))
 
 
 JAPANESE_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff々〆ヵヶー]")
@@ -338,7 +341,7 @@ def score_text_alignment(lines: tuple[LyricLine, ...], transcript_text: str | No
     else:
         desk_reject_reason = ""
     return {
-        "target_source": "option_or_plan_lyrics",
+        "target_source": "candidate_or_plan_lyrics",
         "target_text_normalized": target_text,
         "target_kana_normalized": target_kana,
         "transcript_normalized": transcript,
@@ -519,7 +522,7 @@ def transcribe_slices(
     beam_size: int = 5,
     device: str = "cuda",
     compute_type: str = "float16",
-    download_root: str = "${MODEL_DIR}/hf_cache",
+    download_root: str = str(_MODEL_DIR / "hf_cache"),
 ) -> dict[str, Any]:
     started = time.time()
     try:

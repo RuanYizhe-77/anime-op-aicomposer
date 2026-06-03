@@ -123,11 +123,11 @@ def main() -> None:
     scaffold_score = objective_score(objective_plan, scaffold_mid, scaffold_wav)
     old_amt_round = PHASE_F_STEEL / "round_01"
     old_amt_score = None
-    if (old_amt_round / "option.mid").exists():
+    if (old_amt_round / "candidate.mid").exists():
         old_amt_score = objective_score(
             objective_plan,
-            old_amt_round / "option.mid",
-            old_amt_round / "option.wav",
+            old_amt_round / "candidate.mid",
+            old_amt_round / "candidate.wav",
         )
 
     payload = {

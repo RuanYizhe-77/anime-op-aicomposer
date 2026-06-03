@@ -293,7 +293,7 @@ for summary in manifest.get("summaries", []):
   for run_root in "${run_roots[@]}"; do
     audit_args+=(--run-root "${run_root}")
   done
-  echo "Exporting per-option lyric audit: ${LYRIC_AUDIT_OUTPUT_ROOT}/${label}"
+  echo "Exporting per-candidate lyric audit: ${LYRIC_AUDIT_OUTPUT_ROOT}/${label}"
   .venv-compose/bin/python evaluation/export_lyric_alignment_audit.py "${audit_args[@]}" || {
     echo "Lyric audit export failed for seed ${seed}; continuing because loop evidence JSON/WAV already exists." >&2
     return 0

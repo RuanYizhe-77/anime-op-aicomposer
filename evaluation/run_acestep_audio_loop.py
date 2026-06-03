@@ -1,7 +1,7 @@
 """Run the live ACE-Step audio gacha/revise loop.
 
 This is Task 2 after the A100 bf16 feasibility probe: generate full-song WAV
-options, select by the deterministic audio objective reviewer, keep elitism,
+candidates, select by the deterministic audio objective reviewer, keep elitism,
 revise ACE-Step inputs only, and save the evidence chain.
 """
 
@@ -57,10 +57,10 @@ def copy_if_exists(src: Path, dst: Path) -> None:
 
 def extract_json(text: str) -> dict[str, Any]:
     fenced = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
-    options = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
-    for option in options:
+    candidates = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
+    for candidate in candidates:
         try:
-            return json.loads(option.strip())
+            return json.loads(candidate.strip())
         except json.JSONDecodeError:
             continue
     raise ValueError(f"could not parse JSON from model output:\n{text}")
@@ -512,7 +512,7 @@ def score_summary(
     whisper_device: str = "cuda",
     whisper_compute_type: str = "float16",
 ) -> list[dict[str, Any]]:
-    options: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
     for idx, wav in enumerate(summary.wav_paths):
         wav_path = Path(wav)
         alignment_report: dict[str, Any] | None = None
@@ -538,9 +538,9 @@ def score_summary(
         result = audio_objective_score(scoring_plan, wav_path, transcript_text=transcript_text)
         sanity = audio_sanity(wav_path, conditions.duration_sec)
         payload = {
-            "option_id": f"{role}_{idx:02d}",
+            "candidate_id": f"{role}_{idx:02d}",
             "role": role,
-            "option_index": idx,
+            "candidate_index": idx,
             "seed": summary.seeds[idx] if idx < len(summary.seeds) else conditions.seed + idx,
             "wav": str(wav_path),
             "conditions": asdict(conditions),
@@ -552,23 +552,23 @@ def score_summary(
             "lyric_alignment": alignment_report,
         }
         write_json(out_dir / f"{role}_{idx:02d}.objective.json", payload)
-        options.append(payload)
-    return options
+        candidates.append(payload)
+    return candidates
 
 
-def option_score(option: dict[str, Any]) -> float:
-    if not option.get("sanity", {}).get("sanity_pass"):
+def candidate_score(candidate: dict[str, Any]) -> float:
+    if not candidate.get("sanity", {}).get("sanity_pass"):
         return -1.0
-    if option.get("decision", {}).get("desk_reject"):
+    if candidate.get("decision", {}).get("desk_reject"):
         return -1.0
-    if option.get("objective", {}).get("vocal", {}).get("desk_reject"):
+    if candidate.get("objective", {}).get("vocal", {}).get("desk_reject"):
         return -1.0
-    return float(option["objective"]["objective_score"])
+    return float(candidate["objective"]["objective_score"])
 
 
-def option_selection_key(option: dict[str, Any]) -> tuple[float, float]:
-    vocal = option.get("objective", {}).get("vocal", {})
-    return (option_score(option), float(vocal.get("lyric_adherence", 0.0)))
+def candidate_selection_key(candidate: dict[str, Any]) -> tuple[float, float]:
+    vocal = candidate.get("objective", {}).get("vocal", {})
+    return (candidate_score(candidate), float(vocal.get("lyric_adherence", 0.0)))
 
 
 RADAR_AXES = (
@@ -581,10 +581,10 @@ RADAR_AXES = (
 )
 
 
-def radar_values(option: dict[str, Any] | None) -> list[float]:
-    if not option:
+def radar_values(candidate: dict[str, Any] | None) -> list[float]:
+    if not candidate:
         return [0.0] * len(RADAR_AXES)
-    obj = option.get("objective", {})
+    obj = candidate.get("objective", {})
     vocal = obj.get("vocal", {})
     return [
         float(obj.get("arc", {}).get("score", 0.0)),
@@ -596,11 +596,11 @@ def radar_values(option: dict[str, Any] | None) -> list[float]:
     ]
 
 
-def best_role(options: list[dict[str, Any]], role: str) -> dict[str, Any] | None:
-    role_options = [option for option in options if option.get("role") == role]
-    if not role_options:
+def best_role(candidates: list[dict[str, Any]], role: str) -> dict[str, Any] | None:
+    role_candidates = [candidate for candidate in candidates if candidate.get("role") == role]
+    if not role_candidates:
         return None
-    return max(role_options, key=option_score)
+    return max(role_candidates, key=candidate_score)
 
 
 def plot_round_radar(
@@ -627,12 +627,12 @@ def plot_round_radar(
         ("mutation", mutation, "#ff7f0e"),
         ("elite", elite, "#2ca02c"),
     )
-    for label, option, color in series:
-        if not option:
+    for label, candidate, color in series:
+        if not candidate:
             continue
-        values = radar_values(option)
+        values = radar_values(candidate)
         values += values[:1]
-        score = float(option.get("objective", {}).get("objective_score", 0.0))
+        score = float(candidate.get("objective", {}).get("objective_score", 0.0))
         ax.plot(angles, values, color=color, linewidth=2, label=f"{label} ({score:.3f})")
         ax.fill(angles, values, color=color, alpha=0.10)
 
@@ -689,15 +689,15 @@ def plot_loop_curve(run_dir: Path, curve: list[dict[str, Any]], threshold: float
     return {"png": str(png), "svg": str(svg)}
 
 
-def aggregate_lyric_alignment(options: list[dict[str, Any]]) -> dict[str, Any]:
+def aggregate_lyric_alignment(candidates: list[dict[str, Any]]) -> dict[str, Any]:
     rows = []
-    for option in options:
-        alignment = option.get("lyric_alignment") or {}
+    for candidate in candidates:
+        alignment = candidate.get("lyric_alignment") or {}
         rows.append(
             {
-                "option_id": option.get("option_id"),
-                "role": option.get("role"),
-                "wav": option.get("wav"),
+                "candidate_id": candidate.get("candidate_id"),
+                "role": candidate.get("role"),
+                "wav": candidate.get("wav"),
                 "ok": alignment.get("ok"),
                 "transcript_text": alignment.get("transcript_text", ""),
                 "alignment": alignment.get("alignment", {}),
@@ -705,7 +705,7 @@ def aggregate_lyric_alignment(options: list[dict[str, Any]]) -> dict[str, Any]:
                 "error": alignment.get("error"),
             }
         )
-    return {"option_count": len(options), "options": rows}
+    return {"candidate_count": len(candidates), "candidates": rows}
 
 
 def write_chain_markdown(
@@ -734,7 +734,7 @@ def write_chain_markdown(
     for item in rounds:
         round_dir = Path(item["round_dir"])
         rel_round = round_dir.name
-        selected = item["selected_option"]
+        selected = item["selected_candidate"]
         subjective = item.get("subjective", {})
         a3 = subjective.get("A3_kikaku_lyric_fit", {}) if isinstance(subjective, dict) else {}
         a3_line = ""
@@ -747,8 +747,8 @@ def write_chain_markdown(
             [
                 f"### {rel_round}",
                 "",
-                f"- Options: `{item['option_count']}`; valid after desk-reject gate: `{item.get('valid_option_count', item['option_count'])}`",
-                f"- Selected: `{selected['option_id']}` objective `{item['selected_objective_score']}` arc `{item['selected_arc_score']}` chorus_peak `{item['selected_chorus_is_peak']}`",
+                f"- Candidates: `{item['candidate_count']}`; valid after desk-reject gate: `{item.get('valid_candidate_count', item['candidate_count'])}`",
+                f"- Selected: `{selected['candidate_id']}` objective `{item['selected_objective_score']}` arc `{item['selected_arc_score']}` chorus_peak `{item['selected_chorus_is_peak']}`",
                 f"- Revision-only selection: `{item.get('selected_for_revision_only', False)}`",
                 f"- Elite after round: `{item['elite_objective_score']}`",
                 f"- Scores: `{rel_round}/step5.1_objective_scores.json`",
@@ -768,9 +768,9 @@ def write_chain_markdown(
     (run_dir / "CHAIN.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def audio_a1_text(option: dict[str, Any]) -> str:
-    obj = option["objective"]
-    features = option["features"]
+def audio_a1_text(candidate: dict[str, Any]) -> str:
+    obj = candidate["objective"]
+    features = candidate["features"]
     return (
         f"A1 audio features: score={obj['objective_score']}, "
         f"arc={obj['arc']['score']} curve={obj['arc']['realized_energy_curve']} "
@@ -845,7 +845,7 @@ def judge_audio_fit(
     *,
     plan: MusicPlan,
     conditions: AudioGenerationConditions,
-    option: dict[str, Any],
+    candidate: dict[str, Any],
     endpoint: str,
     model: str,
     a2_text: str | None,
@@ -869,7 +869,7 @@ def judge_audio_fit(
         "model_variant": conditions.model_variant,
         "lyric_strategy": conditions.lyric_strategy,
     }
-    prompt = f"""Review this ACE-Step option. Return compact JSON only.
+    prompt = f"""Review this ACE-Step candidate. Return compact JSON only.
 
 PLAN JSON:
 {json.dumps(plan_json, ensure_ascii=False, separators=(",", ":"))}
@@ -878,7 +878,7 @@ ACE INPUTS:
 {json.dumps({**controls, "caption": compact_text(conditions.caption, 500), "lyrics": compact_text(conditions.lyrics, 500)}, ensure_ascii=False, separators=(",", ":"))}
 
 OBJECTIVE/A1:
-{audio_a1_text(option)}
+{audio_a1_text(candidate)}
 
 A2 LISTENING:
 {a2_text or "Not available; judge with A1 only."}
@@ -929,7 +929,7 @@ Keep suggested_changes <=2. Do not output an objective score."""
         parsed["llm_error"] = llm_error
     parsed["elapsed_sec"] = round(elapsed, 3)
     parsed["advisory_only"] = True
-    parsed["objective_feature_text"] = audio_a1_text(option)
+    parsed["objective_feature_text"] = audio_a1_text(candidate)
     if a2_text:
         parsed["A2_listen_desc"] = a2_text
     return parsed
@@ -1495,8 +1495,8 @@ Use newly invented metaphors, vows, sensory images, and emotional motion; keep t
     return mutated, artifact
 
 
-def conditions_from_option(option: dict[str, Any], fallback: AudioGenerationConditions) -> AudioGenerationConditions:
-    raw = option.get("conditions")
+def conditions_from_candidate(candidate: dict[str, Any], fallback: AudioGenerationConditions) -> AudioGenerationConditions:
+    raw = candidate.get("conditions")
     if not isinstance(raw, dict):
         return fallback
     fields = AudioGenerationConditions.__dataclass_fields__
@@ -1622,9 +1622,9 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         write_json(round_dir / "conditions.json", asdict(round_conditions))
         summary = generate(round_conditions, round_dir / "base_generation", backend="acestep")
         write_json(round_dir / "base_generation_summary.json", asdict(summary))
-        for option_idx, wav in enumerate(summary.wav_paths):
-            copy_if_exists(Path(wav), round_dir / f"step4.1_base_option_{option_idx:02d}.wav")
-        options = score_summary(
+        for candidate_idx, wav in enumerate(summary.wav_paths):
+            copy_if_exists(Path(wav), round_dir / f"step4.1_base_candidate_{candidate_idx:02d}.wav")
+        candidates = score_summary(
             summary=summary,
             objective_plan=objective_plan,
             conditions=round_conditions,
@@ -1650,8 +1650,8 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             mutation_summary = generate(mutated, round_dir / "mutation_generation", backend="acestep")
             write_json(round_dir / "mutation_generation_summary.json", asdict(mutation_summary))
             if mutation_summary.wav_paths:
-                copy_if_exists(Path(mutation_summary.wav_paths[0]), round_dir / "step4.2_mutation_option.wav")
-            options.extend(
+                copy_if_exists(Path(mutation_summary.wav_paths[0]), round_dir / "step4.2_mutation_candidate.wav")
+            candidates.extend(
                 score_summary(
                     summary=mutation_summary,
                     objective_plan=objective_plan,
@@ -1665,36 +1665,36 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
                 )
             )
 
-        if not options:
-            raise RuntimeError(f"no ACE options generated for {brief_path.stem} round {round_idx}")
-        valid_options = [option for option in options if option_score(option) >= 0.0]
-        if valid_options:
-            selected = max(valid_options, key=option_selection_key)
+        if not candidates:
+            raise RuntimeError(f"no ACE candidates generated for {brief_path.stem} round {round_idx}")
+        valid_candidates = [candidate for candidate in candidates if candidate_score(candidate) >= 0.0]
+        if valid_candidates:
+            selected = max(valid_candidates, key=candidate_selection_key)
             selected_for_revision_only = False
         else:
             selected = max(
-                options,
-                key=lambda option: (
-                    float(option["objective"]["objective_score"]),
-                    float(option.get("objective", {}).get("vocal", {}).get("lyric_adherence", 0.0)),
+                candidates,
+                key=lambda candidate: (
+                    float(candidate["objective"]["objective_score"]),
+                    float(candidate.get("objective", {}).get("vocal", {}).get("lyric_adherence", 0.0)),
                 ),
             )
             selected_for_revision_only = True
             selected["decision"]["revision_only"] = True
-            selected["decision"]["revision_only_reason"] = "all options were desk-rejected; using least-bad option only to guide next inputs"
+            selected["decision"]["revision_only_reason"] = "all candidates were desk-rejected; using least-bad candidate only to guide next inputs"
         selected["decision"]["selected"] = True
-        if not selected_for_revision_only and (elite is None or option_selection_key(selected) > option_selection_key(elite)):
+        if not selected_for_revision_only and (elite is None or candidate_selection_key(selected) > candidate_selection_key(elite)):
             elite = selected
             elite_subjective = None
 
-        selected_conditions = conditions_from_option(selected, round_conditions)
+        selected_conditions = conditions_from_candidate(selected, round_conditions)
         a2_text, a2_payload = maybe_a2_description(args, Path(selected["wav"]))
         if a2_payload:
             write_json(round_dir / "musicqa_description.json", a2_payload)
         subjective = judge_audio_fit(
             plan=plan,
             conditions=selected_conditions,
-            option=selected,
+            candidate=selected,
             endpoint=args.endpoint,
             model=args.director_model,
             a2_text=a2_text,
@@ -1709,12 +1709,12 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         write_json(round_dir / "subjective.json", subjective)
         if elite is selected:
             elite_subjective = subjective
-        best_base = best_role(options, "base")
-        mutation_option = best_role(options, "mutation")
+        best_base = best_role(candidates, "base")
+        mutation_candidate = best_role(candidates, "mutation")
         radar_paths = plot_round_radar(
             round_dir=round_dir,
             best_base=best_base,
-            mutation=mutation_option,
+            mutation=mutation_candidate,
             elite=elite,
             subjective=subjective,
         )
@@ -1723,10 +1723,10 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             "round_dir": str(round_dir),
             "conditions": asdict(round_conditions),
             "selected_conditions": asdict(selected_conditions),
-            "option_count": len(options),
-            "valid_option_count": len(valid_options),
-            "all_options_desk_rejected": not bool(valid_options),
-            "selected_option": selected,
+            "candidate_count": len(candidates),
+            "valid_candidate_count": len(valid_candidates),
+            "all_candidates_desk_rejected": not bool(valid_candidates),
+            "selected_candidate": selected,
             "selected_for_revision_only": selected_for_revision_only,
             "selected_objective_score": selected["objective"]["objective_score"],
             "selected_arc_score": selected["objective"]["arc"]["score"],
@@ -1743,14 +1743,14 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             round_dir / "step5.1_objective_scores.json",
             {
                 "round": round_idx,
-                "scores": options,
-                "best_base_option_id": best_base.get("option_id") if best_base else None,
-                "mutation_option_id": mutation_option.get("option_id") if mutation_option else None,
-                "elite_option_id": elite.get("option_id") if elite else None,
+                "scores": candidates,
+                "best_base_candidate_id": best_base.get("candidate_id") if best_base else None,
+                "mutation_candidate_id": mutation_candidate.get("candidate_id") if mutation_candidate else None,
+                "elite_candidate_id": elite.get("candidate_id") if elite else None,
             },
         )
         write_json(round_dir / "step5.3_selected.json", round_record)
-        write_json(round_dir / "step5.4_lyric_alignment.json", aggregate_lyric_alignment(options))
+        write_json(round_dir / "step5.4_lyric_alignment.json", aggregate_lyric_alignment(candidates))
 
         if round_idx + 1 < args.rounds:
             ace_conditions, revision = revise_audio_conditions(
@@ -1766,12 +1766,12 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             write_json(run_dir / f"revision_{round_idx:02d}_to_{round_idx + 1:02d}.json", revision)
 
     if elite is None:
-        raise RuntimeError("loop ended without an elite option")
+        raise RuntimeError("loop ended without an elite candidate")
     final_dir = run_dir / "final"
     final_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(Path(elite["wav"]), final_dir / "option.wav")
+    shutil.copyfile(Path(elite["wav"]), final_dir / "candidate.wav")
     shutil.copyfile(Path(elite["wav"]), run_dir / "step6.1_final_OP.wav")
-    write_json(final_dir / "selected_option.json", elite)
+    write_json(final_dir / "selected_candidate.json", elite)
     write_json(final_dir / "selected_subjective.json", elite_subjective or {})
 
     final_objective_for_name = {
@@ -1815,7 +1815,7 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         "elite_objective_score": elite["objective"]["objective_score"],
         "elite_arc_score": elite["objective"]["arc"]["score"],
         "elite_chorus_is_peak": elite["objective"]["arc"]["chorus_is_peak"],
-        "elite_wav": str(final_dir / "option.wav"),
+        "elite_wav": str(final_dir / "candidate.wav"),
         "elite_kikaku_lyric_fit": (elite_subjective or {}).get("A3_kikaku_lyric_fit", {}).get("kikaku_lyric_fit"),
         "elite_subjective_flags": (elite_subjective or {}).get("flags", []),
         "track_name": asdict(track_name),
@@ -1843,7 +1843,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--subjective-route", choices=["a1", "a1+a2"], default="a1")
     parser.add_argument("--musicqa-gpu")
     parser.add_argument("--inspiration-mutation", action="store_true")
-    parser.add_argument("--lyric-alignment", action="store_true", help="Run Demucs->VAD->faster-whisper before scoring each option.")
+    parser.add_argument("--lyric-alignment", action="store_true", help="Run Demucs->VAD->faster-whisper before scoring each candidate.")
     parser.add_argument("--demucs-device", default="cuda")
     parser.add_argument("--whisper-device", default="cuda")
     parser.add_argument("--whisper-compute-type", default="float16")
@@ -1873,11 +1873,12 @@ def main(argv: list[str] | None = None) -> None:
         raise ValueError("--rounds must be >= 1")
     if args.batch_size < 1:
         raise ValueError("--batch-size must be >= 1")
-    os.environ.setdefault("HF_HOME", "${MODEL_DIR}/hf_cache")
-    os.environ.setdefault("HF_HUB_CACHE", "${MODEL_DIR}/hf_cache/hub")
-    os.environ.setdefault("TRANSFORMERS_CACHE", "${MODEL_DIR}/hf_cache/hub")
-    os.environ.setdefault("TORCH_HOME", "${MODEL_DIR}/torch_cache")
-    os.environ.setdefault("ACESTEP_CHECKPOINTS_DIR", "${MODEL_DIR}/acestep_checkpoints")
+    model_dir = Path(os.environ.get("MODEL_DIR", "models"))
+    os.environ.setdefault("HF_HOME", str(model_dir / "hf_cache"))
+    os.environ.setdefault("HF_HUB_CACHE", str(model_dir / "hf_cache" / "hub"))
+    os.environ.setdefault("TRANSFORMERS_CACHE", str(model_dir / "hf_cache" / "hub"))
+    os.environ.setdefault("TORCH_HOME", str(model_dir / "torch_cache"))
+    os.environ.setdefault("ACESTEP_CHECKPOINTS_DIR", str(model_dir / "acestep_checkpoints"))
     os.environ.setdefault("ACESTEP_DISABLE_TQDM", "1")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     args.output_root.mkdir(parents=True, exist_ok=True)

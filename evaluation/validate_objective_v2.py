@@ -112,21 +112,21 @@ def main() -> None:
         initial_scores[label] = score_case(
             f"{label}_round_00",
             run_dir / "plan.json",
-            run_dir / "round_00" / "option.mid",
-            run_dir / "round_00" / "option.wav",
+            run_dir / "round_00" / "candidate.mid",
+            run_dir / "round_00" / "candidate.wav",
         )
 
     determinism_a = score_case(
         "determinism_a",
         INITIAL_RUNS["steel_roar"] / "plan.json",
-        INITIAL_RUNS["steel_roar"] / "round_00" / "option.mid",
-        INITIAL_RUNS["steel_roar"] / "round_00" / "option.wav",
+        INITIAL_RUNS["steel_roar"] / "round_00" / "candidate.mid",
+        INITIAL_RUNS["steel_roar"] / "round_00" / "candidate.wav",
     )
     determinism_b = score_case(
         "determinism_b",
         INITIAL_RUNS["steel_roar"] / "plan.json",
-        INITIAL_RUNS["steel_roar"] / "round_00" / "option.mid",
-        INITIAL_RUNS["steel_roar"] / "round_00" / "option.wav",
+        INITIAL_RUNS["steel_roar"] / "round_00" / "candidate.mid",
+        INITIAL_RUNS["steel_roar"] / "round_00" / "candidate.wav",
     )
 
     payload = {

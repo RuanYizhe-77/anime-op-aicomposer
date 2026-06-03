@@ -25,7 +25,8 @@ TICKS_PER_BEAT = 480
 BEATS_PER_BAR = 4
 DRUM_CHANNEL = 9
 DEFAULT_AMT_MODEL = "stanford-crfm/music-large-800k"
-DEFAULT_HF_HOME = "${MODEL_DIR}/hf_cache"
+_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "models"))
+DEFAULT_HF_HOME = str(_MODEL_DIR / "hf_cache")
 DEFAULT_TEXT2MIDI_REPO = "/tmp/aicomposer_symbolic_probe/text2midi"
 _AMT_MODEL_CACHE: dict[tuple[str, str], object] = {}
 _TEXT2MIDI_CACHE: dict[tuple[str, bool], dict[str, Any]] = {}
@@ -264,11 +265,11 @@ def lyric_positions_for_bar(local_bar: int, segment_bars: int, target_mora: int)
         slot = int(round(idx * (BEATS_PER_BAR * 2 - 1) / max(1, count - 1)))
         if slot not in positions:
             positions.append(slot)
-    option = 0
-    while len(positions) < count and option < BEATS_PER_BAR * 2:
-        if option not in positions:
-            positions.append(option)
-        option += 1
+    candidate = 0
+    while len(positions) < count and candidate < BEATS_PER_BAR * 2:
+        if candidate not in positions:
+            positions.append(candidate)
+        candidate += 1
     return tuple(sorted(positions[:count]))
 
 
@@ -785,11 +786,11 @@ def generate_amt(
 def text2midi_config() -> dict[str, Any]:
     return {
         "repo_dir": Path(os.environ.get("AICOMPOSER_TEXT2MIDI_REPO", DEFAULT_TEXT2MIDI_REPO)),
-        "options_per_segment": max(1, int(os.environ.get("AICOMPOSER_TEXT2MIDI_OPTIONS", "2"))),
+        "candidates_per_segment": max(1, int(os.environ.get("AICOMPOSER_TEXT2MIDI_CANDIDATES", "2"))),
         "max_len": max(64, int(os.environ.get("AICOMPOSER_TEXT2MIDI_MAX_LEN", "256"))),
         "temperature": float(os.environ.get("AICOMPOSER_TEXT2MIDI_TEMPERATURE", "1.0")),
         "fp16": os.environ.get("AICOMPOSER_TEXT2MIDI_FP16", "1") != "0",
-        "render_options": os.environ.get("AICOMPOSER_TEXT2MIDI_RENDER_OPTIONS", "0") == "1",
+        "render_candidates": os.environ.get("AICOMPOSER_TEXT2MIDI_RENDER_CANDIDATES", "0") == "1",
     }
 
 
@@ -914,7 +915,7 @@ def text2midi_generate_one(
     }
 
 
-def score_text2midi_option(
+def score_text2midi_candidate(
     conditions: GenerationConditions,
     segment: SegmentCondition,
     midi_path: Path,
@@ -937,7 +938,7 @@ def score_text2midi_option(
     return dataclass_asdict(objective_score(plan, midi_path, wav_path))
 
 
-def maybe_render_option(midi_path: Path, wav_path: Path, enabled: bool) -> str | None:
+def maybe_render_candidate(midi_path: Path, wav_path: Path, enabled: bool) -> str | None:
     if not enabled:
         return None
     try:
@@ -1030,7 +1031,7 @@ def add_guided_overlay_events(
 ) -> tuple[int, int, dict[str, object]]:
     """Add code-realized controls the text backend cannot reliably obey.
 
-    Text2MIDI still supplies the selected symbolic option material. This
+    Text2MIDI still supplies the selected symbolic candidate material. This
     overlay is the planned OP guide melody/harmony: recurring motif, Japanese
     lyric-note density, and minor-mode anchors for the final stitched piece.
     """
@@ -1209,40 +1210,40 @@ def merge_midi_sections(selected_paths: list[Path], conditions: GenerationCondit
 
 
 def generate_text2midi(conditions: GenerationConditions, out_path: str | Path) -> MidiSummary:
-    """Generate section-wise Text2MIDI gacha and stitch selected options."""
+    """Generate section-wise Text2MIDI gacha and stitch selected candidates."""
 
     cfg = text2midi_config()
     bundle = load_text2midi_bundle(cfg["repo_dir"], cfg["fp16"])
     midi_path = Path(out_path)
-    option_root = midi_path.parent / f"{midi_path.stem}_text2midi_options"
+    candidate_root = midi_path.parent / f"{midi_path.stem}_text2midi_candidates"
     selected_paths: list[Path] = []
     selector_summary: list[dict[str, Any]] = []
 
     total_segments = len(conditions.arc)
     for segment_idx, segment in enumerate(conditions.arc):
-        segment_dir = option_root / f"segment_{segment_idx:02d}_{segment.label}"
+        segment_dir = candidate_root / f"segment_{segment_idx:02d}_{segment.label}"
         segment_dir.mkdir(parents=True, exist_ok=True)
         caption = segment_caption(conditions, segment, segment_idx, total_segments)
         write_json_file(segment_dir / "input_caption.json", {"caption": caption, "segment": asdict(segment)})
-        options: list[dict[str, Any]] = []
-        for option_idx in range(cfg["options_per_segment"]):
-            option_seed = conditions.seed + 1000 * segment_idx + option_idx
-            option_midi = segment_dir / f"option_{option_idx:02d}.mid"
+        candidates: list[dict[str, Any]] = []
+        for candidate_idx in range(cfg["candidates_per_segment"]):
+            candidate_seed = conditions.seed + 1000 * segment_idx + candidate_idx
+            candidate_midi = segment_dir / f"candidate_{candidate_idx:02d}.mid"
             summary = text2midi_generate_one(
                 caption=caption,
-                out_midi=option_midi,
+                out_midi=candidate_midi,
                 bundle=bundle,
                 max_len=cfg["max_len"],
                 temperature=cfg["temperature"],
-                seed=option_seed,
+                seed=candidate_seed,
                 tempo_bpm=conditions.tempo_bpm,
             )
-            wav_path = option_midi.with_suffix(".wav")
-            rendered_wav = maybe_render_option(option_midi, wav_path, cfg["render_options"])
-            objective = score_text2midi_option(
+            wav_path = candidate_midi.with_suffix(".wav")
+            rendered_wav = maybe_render_candidate(candidate_midi, wav_path, cfg["render_candidates"])
+            objective = score_text2midi_candidate(
                 conditions=conditions,
                 segment=segment,
-                midi_path=option_midi,
+                midi_path=candidate_midi,
                 wav_path=Path(rendered_wav) if rendered_wav else None,
             )
             payload = {
@@ -1252,22 +1253,22 @@ def generate_text2midi(conditions: GenerationConditions, out_path: str | Path) -
                 "objective_score": objective["objective_score"],
                 "sub_scores": objective["sub_scores"],
             }
-            write_json_file(segment_dir / f"option_{option_idx:02d}_summary.json", payload)
-            options.append(payload)
-        selected = max(options, key=lambda item: item["objective_score"])
-        selected_idx = options.index(selected)
+            write_json_file(segment_dir / f"candidate_{candidate_idx:02d}_summary.json", payload)
+            candidates.append(payload)
+        selected = max(candidates, key=lambda item: item["objective_score"])
+        selected_idx = candidates.index(selected)
         selected_paths.append(Path(selected["midi"]))
         selection = {
             "segment_index": segment_idx,
             "segment_label": segment.label,
             "caption": caption,
-            "selected_option": selected_idx,
+            "selected_candidate": selected_idx,
             "selected_midi": selected["midi"],
             "selected_wav": selected.get("wav"),
             "selected_objective_score": selected["objective_score"],
-            "options": options,
+            "candidates": candidates,
         }
-        write_json_file(segment_dir / "selected_option.json", selection)
+        write_json_file(segment_dir / "selected_candidate.json", selection)
         selector_summary.append(selection)
 
     note_count = merge_midi_sections(selected_paths, conditions, midi_path)
@@ -1275,10 +1276,10 @@ def generate_text2midi(conditions: GenerationConditions, out_path: str | Path) -
     total_bars = sum(segment.bars for segment in conditions.arc)
     total_seconds = total_bars * BEATS_PER_BAR * 60.0 / conditions.tempo_bpm
     write_json_file(
-        option_root / "selector_summary.json",
+        candidate_root / "selector_summary.json",
         {
             "backend": "text2midi",
-            "option_root": str(option_root),
+            "candidate_root": str(candidate_root),
             "output_midi": str(midi_path),
             "config": {**cfg, "repo_dir": str(cfg["repo_dir"])},
             "segments": selector_summary,
@@ -1296,14 +1297,14 @@ def generate_text2midi(conditions: GenerationConditions, out_path: str | Path) -
         motif_degrees=conditions.motif_degrees,
         arrangement=(
             {
-                "option_root": str(option_root),
-                "selector_summary": str(option_root / "selector_summary.json"),
+                "candidate_root": str(candidate_root),
+                "selector_summary": str(candidate_root / "selector_summary.json"),
                 "segments": [
                     {
                         "label": item["segment_label"],
-                        "selected_option": item["selected_option"],
+                        "selected_candidate": item["selected_candidate"],
                         "selected_objective_score": item["selected_objective_score"],
-                        "option_count": len(item["options"]),
+                        "candidate_count": len(item["candidates"]),
                     }
                     for item in selector_summary
                 ],

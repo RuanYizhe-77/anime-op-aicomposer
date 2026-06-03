@@ -1,6 +1,6 @@
 # Architecture
 
-AI Composer turns a fictional anime story brief into a sung Japanese opening theme through a fixed six-stage pipeline wrapped in an iterate-until-it-passes loop. The pipeline shape is invariant; what changes per run is the story-specific content the language model produces and the samples the loop selects.
+AI Composer turns a fictional anime story brief into a sung Japanese opening theme through a fixed six-stage pipeline wrapped in an iterate-until-it-passes loop. The pipeline shape is invariant; what changes per run is the story-specific content the language model produces and the candidates the loop selects.
 
 ```
 ⓪ read brief → ① plan → ② plan→conditions → ③ generate (best-of-N + mutation)
@@ -33,13 +33,13 @@ This is a deliberate design choice. The translator is intentionally simple — i
 
 **② Plan → conditions.** The derived plan becomes ACE-Step conditions: an English caption, structure-tagged Japanese lyrics (`[Intro] [Verse] [Chorus] …`), and BPM / key / seed.
 
-**③ Generate (evolutionary sampling).** Each round generates **N base samples plus one "inspiration mutation"** — a bolder re-interpretation rather than a small tweak.
+**③ Generate (evolutionary sampling).** Each round generates **N base candidates plus one "inspiration mutation"** — a bolder re-interpretation rather than a small tweak.
 
 **④ Render.** A no-op for this backbone: ACE-Step emits audio directly, so there is nothing to render from symbols.
 
 **⑤ Review (two layers).** Detailed below.
 
-**⑥ Iterate or finalize.** If the round's best sample misses the threshold, the system revises **only the inputs** (caption / lyrics / structure tags / BPM / key / seed) based on the advisory feedback and regenerates. Model weights are never touched. The running best (the *elite*) is always retained. After a bounded number of rounds, or once the threshold is met, the loop finalizes the elite and the language model names the track.
+**⑥ Iterate or finalize.** If the round's best candidate misses the threshold, the system revises **only the inputs** (caption / lyrics / structure tags / BPM / key / seed) based on the advisory feedback and regenerates. Model weights are never touched. The running best (the *elite*) is always retained. After a bounded number of rounds, or once the threshold is met, the loop finalizes the elite and the language model names the track.
 
 ---
 
@@ -75,7 +75,7 @@ These produce hints that shape the next round's revisions; they do not decide pa
 
 ## The loop as evolutionary search
 
-The iterate step is a small evolutionary algorithm: the **population** is the round's samples, **variation** comes from feedback-driven revision plus the inspiration mutation, **selection** is the pure-code objective reviewer, and **elitism** keeps the running best. Because of elitism, the mutation is pure upside — a better mutation becomes the new elite; a worse one is simply discarded. In practice, the mutation sample sometimes overturns the incumbent and becomes the new best, which is the clearest sign the evolutionary step adds value.
+The iterate step is a small evolutionary algorithm: the **population** is the round's candidates, **variation** comes from feedback-driven revision plus the inspiration mutation, **selection** is the pure-code objective reviewer, and **elitism** keeps the running best. Because of elitism, the mutation is pure upside — a better mutation becomes the new elite; a worse one is simply discarded. In practice, the mutation candidate sometimes overturns the incumbent and becomes the new best, which is the clearest sign the evolutionary step adds value.
 
 ---
 
@@ -87,7 +87,7 @@ The input set is a collection of **original fictional Japanese anime briefs** sp
 
 ## Evidence chain
 
-Every run is fully traceable. The run folder records each stage as a named artifact — the brief, the plan (language directions *and* code-derived targets), the generation conditions, then per round the objective scores, a score radar, the selected sample, and the lyric-alignment result — ending in the final selection, the loop curve, and a human-readable `CHAIN.md` that walks the whole decision path. Anyone can re-derive how a given OP was chosen.
+Every run is fully traceable. The run folder records each stage as a named artifact — the brief, the plan (language directions *and* code-derived targets), the generation conditions, then per round the objective scores, a score radar, the selected candidate, and the lyric-alignment result — ending in the final selection, the loop curve, and a human-readable `CHAIN.md` that walks the whole decision path. Anyone can re-derive how a given OP was chosen.
 
 ---
 

@@ -2,7 +2,7 @@
 
 This module is the live `generate(conditions) -> AUDIO` implementation. It
 keeps ACE-Step behind the same generator seam as the retired symbolic backends,
-but it returns full-song WAV options instead of MIDI.
+but it returns full-song WAV candidates instead of MIDI.
 """
 
 from __future__ import annotations
@@ -21,8 +21,9 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ACE_REPO = REPO_ROOT / "external" / "ACE-Step-1.5"
-DEFAULT_CHECKPOINTS_DIR = Path("${MODEL_DIR}/acestep_checkpoints")
-DEFAULT_HF_HOME = "${MODEL_DIR}/hf_cache"
+_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "models"))
+DEFAULT_CHECKPOINTS_DIR = _MODEL_DIR / "acestep_checkpoints"
+DEFAULT_HF_HOME = str(_MODEL_DIR / "hf_cache")
 
 _DIT_CACHE: dict[tuple[str, str], Any] = {}
 _LM_CACHE: dict[tuple[str, str], Any] = {}
@@ -288,14 +289,14 @@ def copy_audio_files(result: Any, out_dir: Path, exact_wav_path: Path | None = N
         source = Path(audio_meta.get("path", ""))
         if not source.exists():
             continue
-        target = exact_wav_path if exact_wav_path is not None and idx == 0 else out_dir / f"option_{idx:02d}.wav"
+        target = exact_wav_path if exact_wav_path is not None and idx == 0 else out_dir / f"candidate_{idx:02d}.wav"
         shutil.copy2(source, target)
         wavs.append(str(target))
     return tuple(wavs)
 
 
 def generate_acestep(conditions: AudioGenerationConditions, out_path: str | Path) -> AudioSummary:
-    """Generate one ACE-Step gacha batch and return WAV options."""
+    """Generate one ACE-Step gacha batch and return WAV candidates."""
 
     validate_audio_conditions(conditions)
     _ensure_runtime_paths()

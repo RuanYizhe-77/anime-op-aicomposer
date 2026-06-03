@@ -19,7 +19,7 @@ export TORCH_HOME=${MODEL_DIR}/torch_cache
 export TOKENIZERS_PARALLELISM=false
 export PYTHONPATH=<repo>:<repo>/external/ACE-Step-1.5${PYTHONPATH:+:$PYTHONPATH}
 
-WAV_PATH="${WAV_PATH:-outputs/acestep_audio_loop/sunlit_cat_20260602_121401_seed20260602/final/option.wav}"
+WAV_PATH="${WAV_PATH:-outputs/acestep_audio_loop/sunlit_cat_20260602_121401_seed20260602/final/candidate.wav}"
 PLAN_PATH="${PLAN_PATH:-outputs/acestep_audio_loop/sunlit_cat_20260602_121401_seed20260602/plan.json}"
 OUT_DIR="${OUT_DIR:-outputs/lyric_alignment_validation/${SLURM_JOB_ID:-manual}}"
 WHISPER_COMPUTE_TYPE="${WHISPER_COMPUTE_TYPE:-float16}"
