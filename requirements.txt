@@ -1,0 +1,7 @@
+librosa>=0.10,<0.12
+matplotlib>=3.8,<3.11
+numpy>=1.24,<3
+openai>=1.0,<2
+soundfile>=0.12,<0.14
+# Runtime model stack for full generation/review:
+# torch, demucs, faster-whisper, vllm, transformers

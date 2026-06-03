@@ -1,0 +1,77 @@
+{
+  "status": "draft_pending_author_wording_review",
+  "source_policy": "Audio-pivot examples only. Mismatch examples use this project's own failed/synthetic outputs; no copyrighted reference audio is included. Real-reference OP match examples remain pending data/reference_ops/.",
+  "schema": "review/audio_reviewer_template.json",
+  "examples": [
+    {
+      "id": "ace_v100_fp16_nan_constant_audio",
+      "type": "backend_artifact_reject",
+      "source": "outputs/acestep_v100_jp_probe/manifest.json",
+      "plan": "Japanese anime OP with a structured verse -> pre-chorus -> chorus arc.",
+      "feature_text": "All options are constant saturated audio: clipping_ratio=1.0, tempo_bpm=0.0, energy_curve_std=0.0001, artifact_sanity_pass=false.",
+      "good_critique": {
+        "arc": {
+          "verdict": "mismatch",
+          "reason": "The apparent chorus peak is meaningless because the whole file is clipped and flat."
+        },
+        "hook": {
+          "verdict": "mismatch",
+          "reason": "No musical repetition can be trusted when the waveform is a constant value."
+        },
+        "soundness": {
+          "verdict": "mismatch",
+          "reason": "The option is a backend artifact, not song audio."
+        },
+        "fix": {
+          "control": "backend_mode",
+          "change": "Do not select or revise from this sample. Find a clean fp16 generation path before wiring ACE-Step."
+        },
+        "major_issue": true
+      }
+    },
+    {
+      "id": "synthetic_flat_arc",
+      "type": "arc_mismatch",
+      "source": "outputs/audio_objective_validation/flat_energy.objective.json",
+      "plan": "Battle OP: intro restrained, verse growing, pre-chorus rising, chorus highest, outro falls.",
+      "feature_text": "flat_energy objective=0.428, arc=0.034, hook=0.508, soundness=0.740.",
+      "good_critique": {
+        "arc": {
+          "verdict": "mismatch",
+          "reason": "The plan asks for a clear build into the chorus, but the RMS envelope is nearly flat."
+        },
+        "hook": {
+          "verdict": "partial",
+          "reason": "Self-similarity alone is not enough; repetition without an energy-shaped chorus does not make an OP hook."
+        },
+        "fix": {
+          "control": "structure_tags|caption",
+          "change": "Use [Verse - restrained], [Pre-Chorus - rising], [Chorus - anthemic, explosive] and explicitly request a dynamic build into the chorus."
+        },
+        "major_issue": true
+      }
+    },
+    {
+      "id": "synthetic_structured_rising_match",
+      "type": "positive_calibration",
+      "source": "outputs/audio_objective_validation/structured_rising.objective.json",
+      "plan": "Battle OP: restrained intro, rising middle, chorus peak, lower outro.",
+      "feature_text": "structured_rising objective=0.832, arc=1.000, hook=0.870, soundness=0.737; chorus_is_peak=true.",
+      "good_critique": {
+        "arc": {
+          "verdict": "match",
+          "reason": "The RMS curve follows the intended build and the chorus is the energy peak."
+        },
+        "hook": {
+          "verdict": "match",
+          "reason": "The repeated motif creates measurable section similarity without the whole file being degenerate."
+        },
+        "fix": {
+          "control": "seed",
+          "change": "No required structural change; only re-roll if a cleaner or more expressive take is needed."
+        },
+        "major_issue": false
+      }
+    }
+  ]
+}

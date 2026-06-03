@@ -1,0 +1,96 @@
+{
+  "status": "draft_pending_author_wording_review",
+  "source_policy": "Mismatch examples only, harvested from this system's own failed or deliberately cross-paired outputs. Matching real-OP examples remain blocked until data/reference_ops/ is provided.",
+  "examples": [
+    {
+      "id": "arc_missing_steel_roar_flat",
+      "mismatch_type": "arc_missing_and_out_of_place",
+      "source": "outputs/phase_b_ab_r1/a1/steel_roar_20260601_101937_seed71/round_00",
+      "plan": "Battle/mecha OP. Target: ambiguous/minor-leaning, 150-160 BPM, oppressed pressure -> urgent teamwork -> defiant launch, arc 0.3 -> 0.7 -> 1.0, synth/distorted guitar/brass/drums.",
+      "music_desc": "Detected G minor at 155 BPM with matching battle instrumentation, but realized energy is nearly flat and already high: 0.77, 0.781, 0.783.",
+      "good_critique": {
+        "mood_base_match": {
+          "verdict": "partial",
+          "reason": "Mode/tempo fit the battle brief, but the opening starts too intense to feel oppressed."
+        },
+        "arc_match": {
+          "verdict": "mismatch",
+          "reason": "The plan needs a clear launch arc, but the realized energy is almost flat."
+        },
+        "instrumentation_fit": {
+          "verdict": "match",
+          "reason": "Core battle instruments are present."
+        },
+        "out_of_place": {
+          "verdict": "major_issue",
+          "reason": "The flat high-energy opening erases the story's oppression-to-launch shape."
+        },
+        "suggested_changes": [
+          "CONTROL_JSON: {\"axis\":\"arc_match\",\"priority\":1,\"control\":\"segment_arousal_delta\",\"segment\":1,\"arousal_delta\":-0.35,\"reason\":\"lower the opening so the launch has contrast\"}",
+          "CONTROL_JSON: {\"axis\":\"arc_match\",\"priority\":2,\"control\":\"segment_arousal_delta\",\"segment\":3,\"arousal_delta\":0.15,\"reason\":\"keep the final launch as the high point\"}"
+        ],
+        "major_issue": true
+      }
+    },
+    {
+      "id": "base_mood_wrong_sunlit_minor",
+      "mismatch_type": "base_mood_wrong_and_arc_wrong",
+      "source": "outputs/phase_b_ab_r1/a1/sunlit_cat_20260601_103327_seed81/round_02",
+      "plan": "Healing/slice-of-life OP. Target: major, 60-80 BPM, gentle intro -> small hopeful swell -> settled close, arc 0.2 -> 0.4 -> 0.2, acoustic guitar/piano/soft strings/light percussion.",
+      "music_desc": "Detected E minor at 70 BPM. Realized arc rises and stays high, 0.448 -> 0.622 -> 0.706, with no memorability score.",
+      "good_critique": {
+        "mood_base_match": {
+          "verdict": "mismatch",
+          "reason": "Minor mode undercuts the planned restorative warmth."
+        },
+        "arc_match": {
+          "verdict": "mismatch",
+          "reason": "The ending should settle down, but the energy keeps rising."
+        },
+        "instrumentation_fit": {
+          "verdict": "partial",
+          "reason": "Some soft instruments appear, but the mood reads too tense."
+        },
+        "out_of_place": {
+          "verdict": "major_issue",
+          "reason": "The final high-energy minor close feels wrong for a healing cafe story."
+        },
+        "suggested_changes": [
+          "CONTROL_JSON: {\"axis\":\"mood_base_match\",\"priority\":1,\"control\":\"mode_set\",\"mode\":\"major\",\"reason\":\"restore the warm base mood\"}",
+          "CONTROL_JSON: {\"axis\":\"arc_match\",\"priority\":2,\"control\":\"segment_arousal_delta\",\"segment\":3,\"arousal_delta\":-0.3,\"reason\":\"make the close settle instead of climb\"}"
+        ],
+        "major_issue": true
+      }
+    },
+    {
+      "id": "instrumentation_off_mystery_as_battle",
+      "mismatch_type": "instrumentation_off_and_out_of_place",
+      "source": "outputs/eval/story_blind_baseline/mystery_noir/story_blind_fixed_battle",
+      "plan": "Noir mystery OP. Target: minor, 80-100 BPM, sparse tension -> creeping unease -> cold reveal, piano/strings/synth/bass.",
+      "music_desc": "A fixed battle-style baseline is paired with the mystery plan: aggressive drums/brass/bass energy dominates, with a heroic action feel instead of sparse unease.",
+      "good_critique": {
+        "mood_base_match": {
+          "verdict": "mismatch",
+          "reason": "The track reads like action/battle rather than noir suspense."
+        },
+        "arc_match": {
+          "verdict": "partial",
+          "reason": "Energy is high enough for a reveal but lacks sparse early tension."
+        },
+        "instrumentation_fit": {
+          "verdict": "mismatch",
+          "reason": "Battle brass/drums overpower the requested piano, strings, synth, and bass noir palette."
+        },
+        "out_of_place": {
+          "verdict": "major_issue",
+          "reason": "Heroic battle instrumentation is jarring for a foggy detective brief."
+        },
+        "suggested_changes": [
+          "CONTROL_JSON: {\"axis\":\"instrumentation_fit\",\"priority\":1,\"control\":\"add_instrument\",\"instrument\":\"piano\",\"reason\":\"restore the noir lead color\"}",
+          "CONTROL_JSON: {\"axis\":\"arc_match\",\"priority\":2,\"control\":\"segment_arousal_delta\",\"segment\":1,\"arousal_delta\":-0.25,\"reason\":\"make the opening sparse and tense\"}"
+        ],
+        "major_issue": true
+      }
+    }
+  ]
+}

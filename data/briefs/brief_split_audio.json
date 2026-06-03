@@ -1,0 +1,109 @@
+{
+  "schema": "brief_split_audio_v2",
+  "dataset_schema": "kikaku_v1",
+  "dataset_file": "data/briefs/kikaku_dataset_v1.json",
+  "created_at": "2026-06-02",
+  "policy": "24 kikaku_v1 slugs; 2 dev + 1 holdout per genre so every genre appears in both splits.",
+  "dev": [
+    "steel_roar",
+    "ember_vanguard",
+    "sunlit_cat",
+    "paper_lantern_days",
+    "night_fog_detective",
+    "the_silent_witness",
+    "letters_in_april",
+    "two_stations_apart",
+    "orbiting_library",
+    "pulse_of_the_deep",
+    "glass_sakura_relay",
+    "the_ink_that_breathes",
+    "the_house_that_remembers",
+    "the_thirteenth_station",
+    "second_wind_club",
+    "the_quiet_court"
+  ],
+  "holdout": [
+    "thunder_step",
+    "tea_and_tide",
+    "clockwork_alibi",
+    "the_color_you_left",
+    "the_last_signal",
+    "crown_of_thorned_rivers",
+    "tideline_whispers",
+    "uphill_riders"
+  ],
+  "genres": {
+    "shounen_battle": {
+      "dev": [
+        "steel_roar",
+        "ember_vanguard"
+      ],
+      "holdout": [
+        "thunder_step"
+      ]
+    },
+    "iyashikei": {
+      "dev": [
+        "sunlit_cat",
+        "paper_lantern_days"
+      ],
+      "holdout": [
+        "tea_and_tide"
+      ]
+    },
+    "mystery": {
+      "dev": [
+        "night_fog_detective",
+        "the_silent_witness"
+      ],
+      "holdout": [
+        "clockwork_alibi"
+      ]
+    },
+    "romance": {
+      "dev": [
+        "letters_in_april",
+        "two_stations_apart"
+      ],
+      "holdout": [
+        "the_color_you_left"
+      ]
+    },
+    "sci_fi": {
+      "dev": [
+        "orbiting_library",
+        "pulse_of_the_deep"
+      ],
+      "holdout": [
+        "the_last_signal"
+      ]
+    },
+    "fantasy": {
+      "dev": [
+        "glass_sakura_relay",
+        "the_ink_that_breathes"
+      ],
+      "holdout": [
+        "crown_of_thorned_rivers"
+      ]
+    },
+    "horror": {
+      "dev": [
+        "the_house_that_remembers",
+        "the_thirteenth_station"
+      ],
+      "holdout": [
+        "tideline_whispers"
+      ]
+    },
+    "sports": {
+      "dev": [
+        "second_wind_club",
+        "the_quiet_court"
+      ],
+      "holdout": [
+        "uphill_riders"
+      ]
+    }
+  }
+}

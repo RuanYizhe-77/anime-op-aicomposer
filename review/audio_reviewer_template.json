@@ -1,0 +1,66 @@
+{
+  "objective": {
+    "arc": {
+      "score": 0.0,
+      "realized_energy_curve": [],
+      "target_curve": [],
+      "chorus_is_peak": false,
+      "trend": 0.0,
+      "corr": 0.0,
+      "level": 0.0
+    },
+    "hook": {
+      "score": 0.0,
+      "repeated_sections": [],
+      "chorus_detected": false,
+      "opening_salience": 0.0
+    },
+    "congruence": {
+      "score": 0.0,
+      "tempo": 0.0,
+      "mode": "ambiguous",
+      "key": "C",
+      "brightness": 0.0,
+      "energy": 0.0,
+      "mode_score": 0.0,
+      "tempo_score": 0.0,
+      "energy_score": 0.0
+    },
+    "soundness": {
+      "score": 0.0,
+      "tempo_stable": false,
+      "key_clarity": 0.0,
+      "artifacts": true,
+      "clipping_ratio": 0.0,
+      "silence_ratio": 0.0
+    },
+    "vocal": {
+      "rhyme": 0.0,
+      "prosody": 0.0,
+      "lyric_adherence": 0.0,
+      "score": 0.0
+    },
+    "objective_score": 0.0
+  },
+  "subjective": {
+    "A1_feature_text": "",
+    "A2_listen_desc": "",
+    "per_axis": [
+      {
+        "axis": "arc",
+        "verdict": "match|partial|mismatch",
+        "reason": "",
+        "fix": {
+          "control": "structure_tags|caption|bpm|key|seed|cover_strength|lyrics|mode_turbo_sft",
+          "change": ""
+        }
+      }
+    ]
+  },
+  "decision": {
+    "passed": false,
+    "threshold": 0.72,
+    "selected": false,
+    "top_fix": {}
+  }
+}
