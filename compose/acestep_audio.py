@@ -14,7 +14,7 @@ import socket
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,7 @@ class AudioGenerationConditions:
     lm_top_p: float = 0.9
     shift: float = 1.0
     dcw_enabled: bool = True
+    ace_control_selector: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

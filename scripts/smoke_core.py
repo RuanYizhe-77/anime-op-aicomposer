@@ -5,10 +5,13 @@ import math
 import tempfile
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
+from compose.ace_controls import render_caption, validate_ace_control_selection, validate_rendered_caption, validate_structure_tags
 from compose.plan import AnimeBrief, derive_mode_tempo, derive_segment_arousal_ordinal, validate_stage_plan
+from evaluation.run_acestep_audio_loop import VERBATIM_LYRIC_SUFFIX, lyrics_from_plan
 from review.objective import ObjectivePlan, audio_objective_score
 
 
@@ -71,6 +74,32 @@ def main() -> None:
     assert mode == 'minor'
     mode, bucket, _tempo = derive_mode_tempo(brief, '静か 海辺 healing 猫 warm', plan.arc)
     assert mode == 'major'
+
+    selected_controls = {
+        'vocal_profile_id': 'clear_female_lead',
+        'mix_profile_id': 'bright_pop',
+        'section_descriptor_ids': ['gentle_sparse', 'rising', 'anthemic_peak'],
+        'section_tag_style': 'descriptive',
+        'hook_policy': 'repeat_first_chorus_line',
+        'keyscale': 'C major',
+        'bpm': 122,
+        'caption_extra_phrases': ['crisp opening length arrangement'],
+    }
+    control_validation = validate_ace_control_selection(selected_controls, plan, 'text_verbatim')
+    assert control_validation.ok, control_validation.errors
+    rendered_caption = render_caption(
+        plan=plan,
+        conditions=SimpleNamespace(instrumentation_hints=('piano', 'strings', 'drums')),
+        selected_controls=control_validation.selected_controls,
+        lyric_strategy='text_verbatim',
+        verbatim_suffix=VERBATIM_LYRIC_SUFFIX,
+    )
+    rendered_lyrics = lyrics_from_plan(plan, lyric_style='text_verbatim', selected_controls=control_validation.selected_controls)
+    assert 'Language: Japanese' in rendered_caption
+    assert not validate_rendered_caption(rendered_caption)
+    assert not validate_structure_tags(rendered_lyrics)
+    assert '[Chorus - anthemic, explosive, energy peak]' in rendered_lyrics
+    assert rendered_lyrics.count('高く響け 夢のサビよ') >= 2
 
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / 'smoke.wav'

@@ -31,6 +31,18 @@ except ModuleNotFoundError:  # pragma: no cover - env-dependent fallback.
     from compose.llm_client import OpenAI
 
 from compose.acestep_audio import AudioGenerationConditions, AudioSummary
+from compose.ace_controls import (
+    KEYSCALE_CANDIDATES,
+    MODEL_VARIANTS,
+    apply_hook_policy,
+    allowed_control_dictionaries,
+    has_forbidden_reference,
+    render_caption as render_ace_caption,
+    render_section_tag as render_ace_section_tag,
+    validate_ace_control_selection,
+    validate_rendered_caption,
+    validate_structure_tags,
+)
 from compose.conditions import plan_to_conditions
 from compose.generate import GenerationConditions, generate
 from compose.name import name_track
@@ -78,11 +90,6 @@ VERBATIM_LYRIC_SUFFIX = (
     " Lyrics-forward mix. The lead vocal should clearly sing the supplied Japanese "
     "lyrics verbatim, with intelligible syllables, no paraphrased words, and the "
     "chorus hook repeated exactly as written."
-)
-
-MUTATION_CAPTION_NOTE = (
-    "Bold alternate arrangement with stronger contrast, sharper section identities, "
-    "and faithful Japanese anime OP storytelling."
 )
 
 LYRIC_STRATEGY_NOTES = {
@@ -194,14 +201,6 @@ def has_kanji(text: str) -> bool:
 
 def contains_cjk(text: str) -> bool:
     return bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text))
-
-
-def append_caption_once(caption: str, addition: str) -> str:
-    caption = caption.strip()
-    addition = addition.strip()
-    if not addition or addition in caption:
-        return caption
-    return f"{caption} {addition}".strip()
 
 
 LYRIC_LITERAL_ALLOWLIST = {
@@ -326,7 +325,11 @@ def line_text_for_ace(line: Any, lyric_style: str) -> str:
     return str(line.text_japanese).strip()
 
 
-def lyrics_from_plan(plan: MusicPlan, lyric_style: str = "text") -> str:
+def lyrics_from_plan(
+    plan: MusicPlan,
+    lyric_style: str = "text",
+    selected_controls: dict[str, Any] | None = None,
+) -> str:
     grouped: dict[str, list[str]] = {}
     for line in plan.lyrics:
         text = line_text_for_ace(line, lyric_style)
@@ -335,23 +338,26 @@ def lyrics_from_plan(plan: MusicPlan, lyric_style: str = "text") -> str:
 
     parts: list[str] = []
     total = len(plan.arc)
+    tag_style = str((selected_controls or {}).get("section_tag_style") or "")
+    descriptor_ids = list((selected_controls or {}).get("section_descriptor_ids") or [])
+    hook_policy = str((selected_controls or {}).get("hook_policy") or "repeat_first_chorus_line")
     for index, segment in enumerate(plan.arc):
         lines = grouped.get(segment.label)
         if not lines:
             raise ValueError(
                 f"lyrics missing segment {segment.label!r}; fixed lyric templates are disabled for evidence runs"
             )
-        tag = (
-            simple_section_tag(index, total, segment)
-            if lyric_style in {"kana_simple_tags", "kana_short_hook"}
-            else section_tag(index, total, segment)
-        )
+        if selected_controls:
+            tag = render_ace_section_tag(index, total, segment, tag_style, descriptor_ids[index])
+        else:
+            tag = (
+                simple_section_tag(index, total, segment)
+                if lyric_style in {"kana_simple_tags", "kana_short_hook"}
+                else section_tag(index, total, segment)
+            )
         if lyric_style == "kana_short_hook":
             lines = lines[:1]
-        if tag.startswith("[Chorus"):
-            hook = lines[0]
-            if hook not in lines[1:]:
-                lines = [hook, *lines, hook]
+        lines = apply_hook_policy(lines, hook_policy, tag.startswith("[Chorus"))
         parts.append(tag)
         parts.extend(lines[:4])
     return "\n".join(parts) + "\n"
@@ -388,6 +394,160 @@ def caption_from_plan(
     return caption
 
 
+def compact_brief_for_selector(brief: dict[str, Any]) -> dict[str, Any]:
+    if brief.get("schema") == "kikaku_v1":
+        return {
+            "slug": brief.get("slug"),
+            "title_jp": brief.get("title_jp"),
+            "genre": brief.get("genre"),
+            "logline_jp": brief.get("logline_jp"),
+            "sekkai_jp": compact_text(str(brief.get("sekkai_jp", "")), 450),
+            "arasuji_jp": compact_text(str(brief.get("arasuji_jp", "")), 700),
+            "themes_jp": brief.get("themes_jp", []),
+        }
+    return {
+        "id": brief.get("id"),
+        "title": brief.get("title"),
+        "prompt": compact_text(str(brief.get("prompt", brief)), 900),
+    }
+
+
+def validate_rendered_ace_inputs(caption: str, lyrics: str, lyric_strategy: str) -> list[str]:
+    errors = validate_rendered_caption(caption)
+    errors.extend(validate_structure_tags(lyrics))
+    if lyric_strategy.startswith("kana") and has_kanji(lyrics):
+        errors.append("lyrics contain kanji under kana lyric strategy")
+    if not lyric_strategy.startswith("kana") and lyric_strategy != "text" and lyrics_are_kana_only(lyrics):
+        errors.append("lyrics are kana-only under text_verbatim lyric strategy")
+    if not lyric_lines_from_ace_lyrics(lyrics):
+        errors.append("lyrics must contain at least one non-tag lyric line")
+    if has_forbidden_reference(caption) or has_forbidden_reference(lyrics):
+        errors.append("ACE inputs contain a real anime/song/company reference")
+    return errors
+
+
+def selector_payload(plan: MusicPlan, conditions: GenerationConditions) -> dict[str, Any]:
+    return {
+        "plan": compact_plan(plan),
+        "generation_conditions": {
+            "title": conditions.title,
+            "mode": conditions.mode,
+            "tempo_bpm": conditions.tempo_bpm,
+            "valence": conditions.valence,
+            "arousal": conditions.arousal,
+            "instrumentation_hints": list(conditions.instrumentation_hints),
+        },
+    }
+
+
+def select_ace_controls(
+    *,
+    brief: dict[str, Any],
+    plan: MusicPlan,
+    conditions: GenerationConditions,
+    lyric_strategy: str,
+    endpoint: str,
+    model: str,
+    max_retries: int = 2,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    client = OpenAI(base_url=endpoint, api_key="EMPTY")
+    dictionaries = allowed_control_dictionaries()
+    errors: list[str] = []
+    attempts: list[dict[str, Any]] = []
+    selected: dict[str, Any] | None = None
+
+    for attempt in range(max_retries + 1):
+        retry_note = f"\nPrevious validation errors: {json.dumps(errors, ensure_ascii=False)}" if errors else ""
+        prompt = f"""Choose legal ACE-Step control IDs for this original anime opening.
+
+Return compact JSON only. Do not write final lyrics or a final caption; choose IDs and numeric controls only.
+
+BRIEF:
+{json.dumps(compact_brief_for_selector(brief), ensure_ascii=False, separators=(",", ":"))}
+
+PLAN_AND_CONDITIONS:
+{json.dumps(selector_payload(plan, conditions), ensure_ascii=False, separators=(",", ":"))}
+
+LYRIC_STRATEGY:
+{lyric_strategy} ({lyric_strategy_note(lyric_strategy)})
+
+ALLOWED_CONTROL_DICTIONARIES:
+{json.dumps(dictionaries, ensure_ascii=False, separators=(",", ":"))}
+
+Return schema:
+{{"vocal_profile_id":"...","mix_profile_id":"...","section_descriptor_ids":["..."],"section_tag_style":"simple|descriptive","hook_policy":"no_forced_repeat|repeat_first_chorus_line|repeat_last_chorus_line|short_hook_only","keyscale":"...","bpm":120,"caption_extra_phrases":["..."]}}
+
+Rules:
+- section_descriptor_ids length must equal the number of plan arc segments.
+- keyscale must be from keyscale_candidates.
+- bpm should be inside the plan tempo_range; code clamps if needed.
+- caption_extra_phrases are optional, English only, no Japanese/Chinese characters.
+- Do not mention real anime, songs, artists, studios, labels, companies, or franchises.
+- Do not output prose outside JSON.{retry_note}"""
+        start = time.time()
+        raw = ""
+        llm_error = None
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": "You select legal ACE-Step control IDs. Return JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0,
+                max_tokens=360,
+            )
+            raw = response.choices[0].message.content or ""
+            parsed = extract_json(raw)
+        except Exception as exc:  # pragma: no cover - model-serving edge cases.
+            llm_error = repr(exc)
+            parsed = {}
+
+        validation = validate_ace_control_selection(parsed, plan, lyric_strategy) if parsed else None
+        attempt_errors = list(validation.errors if validation else ["selector returned no parseable JSON"])
+        rendered_caption = ""
+        rendered_lyrics = ""
+        if validation and validation.ok:
+            rendered_caption = render_ace_caption(
+                plan=plan,
+                conditions=conditions,
+                selected_controls=validation.selected_controls,
+                lyric_strategy=lyric_strategy,
+                verbatim_suffix=VERBATIM_LYRIC_SUFFIX,
+            )
+            rendered_lyrics = lyrics_from_plan(plan, lyric_style=lyric_strategy, selected_controls=validation.selected_controls)
+            attempt_errors.extend(validate_rendered_ace_inputs(rendered_caption, rendered_lyrics, lyric_strategy))
+        if llm_error:
+            attempt_errors.append(llm_error)
+        attempts.append(
+            {
+                "attempt": attempt,
+                "raw_response": raw,
+                "parsed": parsed,
+                "validation_errors": attempt_errors,
+                "validation_warnings": list(validation.warnings if validation else []),
+                "elapsed_sec": round(time.time() - start, 3),
+            }
+        )
+        if not attempt_errors and validation:
+            selected = validation.selected_controls
+            break
+        errors = attempt_errors
+
+    artifact = {
+        "ace_control_selector_raw_response": attempts[-1]["raw_response"] if attempts else "",
+        "ace_control_selector_selected_controls": selected,
+        "ace_control_selector_validation_errors": errors if selected is None else [],
+        "ace_control_selector_retry_count": max(0, len(attempts) - 1),
+        "ace_control_selector_attempts": attempts,
+        "allowed_control_dictionaries": dictionaries,
+        "deterministic_creative_fallback_used": False,
+    }
+    if selected is None:
+        raise RuntimeError("ACE_CONTROL_SELECTOR_FAILED: " + "; ".join(errors))
+    return selected, artifact
+
+
 def objective_plan_from_music_plan(plan: MusicPlan) -> ObjectivePlan:
     return ObjectivePlan(
         title=plan.title,
@@ -413,6 +573,8 @@ def build_audio_conditions(
     model_variant: str = "turbo",
     caption: str | None = None,
     lyrics: str | None = None,
+    selected_controls: dict[str, Any] | None = None,
+    selector_artifact: dict[str, Any] | None = None,
     lyric_strategy: str = "text",
     thinking: bool = False,
     lm_model_path: str = "",
@@ -429,13 +591,34 @@ def build_audio_conditions(
         config_path = "acestep-v15-turbo"
         inference_steps = 8
         guidance_scale = 1.0
+    if selected_controls:
+        caption = caption or render_ace_caption(
+            plan=plan,
+            conditions=conditions,
+            selected_controls=selected_controls,
+            lyric_strategy=lyric_strategy,
+            verbatim_suffix=VERBATIM_LYRIC_SUFFIX,
+        )
+        lyrics = lyrics or lyrics_from_plan(plan, lyric_style=lyric_strategy, selected_controls=selected_controls)
+        bpm = int(selected_controls["bpm"])
+        keyscale = str(selected_controls["keyscale"])
+        control_selector_payload = dict(selector_artifact or {})
+        control_selector_payload["ace_control_selector_selected_controls"] = selected_controls
+        control_selector_payload["deterministic_creative_fallback_used"] = False
+    else:
+        bpm = conditions.tempo_bpm
+        keyscale = keyscale_for_mode(plan.mode)
+        control_selector_payload = {
+            "deterministic_creative_fallback_used": True,
+            "fallback_reason": "no selected ACE controls supplied; debug utility path",
+        }
     return AudioGenerationConditions(
         brief_id=brief_id,
         title=plan.title,
         caption=caption or caption_from_plan(plan, conditions, lyric_strategy=lyric_strategy),
         lyrics=lyrics or lyrics_from_plan(plan, lyric_style=lyric_strategy),
-        bpm=conditions.tempo_bpm,
-        keyscale=keyscale_for_mode(plan.mode),
+        bpm=bpm,
+        keyscale=keyscale,
         duration_sec=duration_sec,
         mode=plan.mode,
         target_arc=tuple(segment.arousal for segment in plan.arc),
@@ -453,6 +636,7 @@ def build_audio_conditions(
         use_cot_metas=use_cot_metas,
         use_cot_caption=use_cot_caption,
         use_cot_language=use_cot_language,
+        ace_control_selector=control_selector_payload,
     )
 
 
@@ -1083,22 +1267,6 @@ def parse_control_json(subjective: dict[str, Any]) -> list[dict[str, Any]]:
     return controls[:2]
 
 
-def replace_chorus_tag(lyrics: str, phrase: str) -> str:
-    lines = normalize_section_tag_lines(lyrics).splitlines()
-    out: list[str] = []
-    for line in lines:
-        if line.startswith("[Chorus"):
-            out.append("[Chorus - anthemic, explosive, energy peak]")
-        elif line.startswith("[Verse"):
-            out.append("[Verse - restrained, noticeably quieter]")
-        else:
-            out.append(line)
-    joined = "\n".join(out)
-    if re.sub(r"\s+", "", phrase) not in re.sub(r"\s+", "", joined):
-        out.append(phrase)
-    return "\n".join(out) + "\n"
-
-
 def guard_minimum_lyric_density(
     conditions: AudioGenerationConditions,
     plan: MusicPlan,
@@ -1150,13 +1318,13 @@ def apply_revision_controls(
         kind = str(control.get("control", ""))
         if kind == "caption_append":
             text = str(control.get("text", "")).strip()
-            if contains_cjk(text):
+            if contains_cjk(text) or has_forbidden_reference(text):
                 changes.append(
                     {
                         "control": "caption",
                         "old": next_conditions.caption,
                         "new": text,
-                        "reason": "skipped non-English/CJK caption_append; ACE caption must stay English",
+                        "reason": "skipped invalid caption_append; ACE caption must stay English and avoid real references",
                         "skipped": True,
                     }
                 )
@@ -1221,10 +1389,20 @@ def apply_revision_controls(
                 changes.append({"control": "bpm", "old": old, "new": bpm, "reason": control.get("reason", "")})
         elif kind == "key_set":
             keyscale = str(control.get("keyscale", "")).strip()
-            if keyscale:
+            if keyscale and keyscale in KEYSCALE_CANDIDATES:
                 old = next_conditions.keyscale
                 next_conditions = replace(next_conditions, keyscale=keyscale)
                 changes.append({"control": "key", "old": old, "new": keyscale, "reason": control.get("reason", "")})
+            elif keyscale:
+                changes.append(
+                    {
+                        "control": "key",
+                        "old": next_conditions.keyscale,
+                        "new": keyscale,
+                        "reason": "skipped key_set outside allowed keyscale list",
+                        "skipped": True,
+                    }
+                )
         elif kind == "seed_delta":
             try:
                 delta = int(control.get("delta", 0))
@@ -1236,7 +1414,7 @@ def apply_revision_controls(
                 changes.append({"control": "seed", "old": old, "new": next_conditions.seed, "reason": control.get("reason", "")})
         elif kind == "model_variant_set":
             variant = str(control.get("model_variant", "")).strip()
-            if variant in {"turbo", "sft"} and variant != next_conditions.model_variant:
+            if variant in MODEL_VARIANTS and variant != next_conditions.model_variant:
                 old = next_conditions.model_variant
                 batch_size = 1 if variant == "sft" else previous.batch_size
                 next_conditions = replace(
@@ -1248,37 +1426,36 @@ def apply_revision_controls(
                     batch_size=batch_size,
                 )
                 changes.append({"control": "model_variant", "old": old, "new": variant, "reason": control.get("reason", "")})
-
-    arc = selected["objective"]["arc"]
-    if not arc.get("chorus_is_peak") or float(arc.get("score", 0.0)) < 0.70:
-        old_caption = next_conditions.caption
-        phrase = "Make the chorus the clear loudest energy peak after a restrained verse; drop energy after the chorus."
-        if phrase not in old_caption:
-            next_conditions = replace(next_conditions, caption=f"{old_caption} {phrase}")
-            changes.append({"control": "caption", "old": old_caption, "new": next_conditions.caption, "reason": "objective arc missed chorus peak"})
-        old_lyrics = next_conditions.lyrics
-        repair_phrase = "もういちどたかくひびけ" if next_conditions.lyric_strategy.startswith("kana") else "もう一度　高く響け"
-        new_lyrics = replace_chorus_tag(old_lyrics, repair_phrase)
-        if new_lyrics != old_lyrics:
-            next_conditions = replace(next_conditions, lyrics=new_lyrics)
-            changes.append({"control": "structure_tags", "old": old_lyrics, "new": new_lyrics, "reason": "objective arc weak"})
-    if float(selected["objective"]["hook"].get("score", 0.0)) < 0.70:
-        old_caption = next_conditions.caption
-        phrase = "Use a short repeated chorus hook line that returns verbatim."
-        if phrase not in old_caption:
-            next_conditions = replace(next_conditions, caption=f"{old_caption} {phrase}")
-            changes.append({"control": "caption", "old": old_caption, "new": next_conditions.caption, "reason": "objective hook weak"})
-    tempo_score = float(selected["objective"]["congruence"].get("tempo_score", 1.0))
-    if tempo_score < 0.80:
-        bpm = round((plan.tempo_range["min"] + plan.tempo_range["max"]) / 2)
-        if bpm != next_conditions.bpm:
-            old = next_conditions.bpm
-            next_conditions = replace(next_conditions, bpm=bpm)
-            changes.append({"control": "bpm", "old": old, "new": bpm, "reason": "objective tempo mismatch"})
+            elif variant:
+                changes.append(
+                    {
+                        "control": "model_variant",
+                        "old": next_conditions.model_variant,
+                        "new": variant,
+                        "reason": "skipped model_variant_set outside allowed model variants",
+                        "skipped": True,
+                    }
+                )
+        elif kind:
+            changes.append({"control": kind, "reason": "skipped unknown changed_control", "skipped": True})
     next_conditions, lyric_guard_change = guard_minimum_lyric_density(next_conditions, plan)
     if lyric_guard_change:
         changes.append(lyric_guard_change)
     return next_conditions, changes
+
+
+def objective_revision_hints(selected: dict[str, Any]) -> dict[str, Any]:
+    objective = selected.get("objective", {})
+    arc = objective.get("arc", {})
+    hook = objective.get("hook", {})
+    congruence = objective.get("congruence", {})
+    hints: dict[str, Any] = {
+        "arc_needs_attention": bool(not arc.get("chorus_is_peak") or float(arc.get("score", 0.0)) < 0.70),
+        "hook_needs_attention": bool(float(hook.get("score", 0.0)) < 0.70),
+        "tempo_needs_attention": bool(float(congruence.get("tempo_score", 1.0)) < 0.80),
+        "top_fix": selected.get("decision", {}).get("top_fix", {}),
+    }
+    return hints
 
 
 def revise_audio_conditions(
@@ -1295,7 +1472,7 @@ def revise_audio_conditions(
     client = OpenAI(base_url=endpoint, api_key="EMPTY")
     selected_compact = {
         "a1": audio_a1_text(selected),
-        "top_fix": selected.get("decision", {}).get("top_fix", {}),
+        "objective_failure_hints": objective_revision_hints(selected),
     }
     prompt = f"""Revise only ACE-Step input controls for the next round.
 
@@ -1315,8 +1492,10 @@ Return compact JSON only:
 {{"revision_reason":"...","changed_controls":[{{"control":"caption_append|lyrics_replace|bpm_set|key_set|seed_delta|model_variant_set","text":"","lyrics":"","bpm":0,"keyscale":"","delta":0,"model_variant":"turbo|sft","reason":"..."}}]}}
 
 Current ACE lyric strategy: {previous.lyric_strategy} ({lyric_strategy_note(previous.lyric_strategy)}).
-Use at most 2 changed_controls. Prefer caption_append/seed_delta unless lyrics are the problem.
+Use at most 2 changed_controls. Treat objective_failure_hints as advisory input for your chosen controls.
+Prefer caption_append/seed_delta unless lyrics are the problem.
 caption_append text must be English only, with no Japanese/Chinese characters.
+key_set keyscale must be one of: {", ".join(KEYSCALE_CANDIDATES)}.
 If you use lyrics_replace under a kana strategy, keep structure tags and write lyric lines in hiragana/kana only, with no kanji.
 If you use lyrics_replace under a text_verbatim strategy, use normal Japanese surface writing with kanji where natural; do not return phonetic kana-only readings.
 If you use lyrics_replace, write high-freedom original OP lyrics inspired by the fixed plan; do not summarize the plot,
@@ -1345,7 +1524,7 @@ Do not train or alter weights. Do not change the story. Inputs only."""
     except ValueError:
         parsed = {}
     if not parsed:
-        parsed = {"revision_reason": "revision unavailable; deterministic objective controls applied", "changed_controls": []}
+        parsed = {"revision_reason": "revision unavailable; no creative fallback controls applied", "changed_controls": []}
     next_conditions, changes = apply_revision_controls(
         previous=previous,
         brief=brief,
@@ -1366,6 +1545,60 @@ Do not train or alter weights. Do not change the story. Inputs only."""
     return next_conditions, artifact
 
 
+def validate_mutation_payload(
+    parsed: dict[str, Any],
+    *,
+    base: AudioGenerationConditions,
+    plan: MusicPlan,
+    brief: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    errors: list[str] = []
+    caption = str(parsed.get("caption", "")).strip()
+    if not caption:
+        errors.append("caption is required")
+    if contains_cjk(caption):
+        errors.append("caption must be English/CJK-free")
+    if "Language: Japanese" not in caption:
+        errors.append('caption must include "Language: Japanese"')
+    if has_forbidden_reference(caption):
+        errors.append("caption contains a real anime/song/company reference")
+
+    lyrics = normalize_section_tag_lines(str(parsed.get("lyrics", "")).strip())
+    if not lyrics:
+        errors.append("lyrics are required")
+    errors.extend(validate_structure_tags(lyrics))
+    if base.lyric_strategy.startswith("kana") and has_kanji(lyrics):
+        errors.append("lyrics contain kanji under kana ACE lyric strategy")
+    if not base.lyric_strategy.startswith("kana") and lyrics_are_kana_only(lyrics):
+        errors.append("lyrics are kana-only under text_verbatim lyric strategy")
+    if not lyric_lines_from_ace_lyrics(lyrics):
+        errors.append("lyrics must contain at least one non-tag lyric line")
+    literal_hits = literal_lyric_term_hits(lyrics, brief)
+    if literal_hits:
+        errors.append(f"lyrics contain literal brief/title/proper terms: {literal_hits}")
+    if has_forbidden_reference(lyrics):
+        errors.append("lyrics contain a real anime/song/company reference")
+
+    try:
+        bpm = int(parsed.get("bpm"))
+    except (TypeError, ValueError):
+        errors.append("bpm must be an integer")
+        bpm = base.bpm
+    bpm = max(plan.tempo_range["min"], min(plan.tempo_range["max"], bpm))
+
+    keyscale = str(parsed.get("keyscale", "")).strip()
+    if keyscale not in KEYSCALE_CANDIDATES:
+        errors.append(f"keyscale must be one of {list(KEYSCALE_CANDIDATES)}")
+
+    return {
+        "caption": caption,
+        "lyrics": lyrics,
+        "bpm": bpm,
+        "keyscale": keyscale,
+        "insight": str(parsed.get("insight", "")).strip(),
+    }, errors
+
+
 def mutation_conditions(
     *,
     brief: dict[str, Any],
@@ -1374,7 +1607,7 @@ def mutation_conditions(
     endpoint: str,
     model: str,
     seed: int,
-) -> tuple[AudioGenerationConditions, dict[str, Any]]:
+) -> tuple[AudioGenerationConditions | None, dict[str, Any]]:
     client = OpenAI(base_url=endpoint, api_key="EMPTY")
     if brief.get("schema") == "kikaku_v1":
         brief_for_prompt = {
@@ -1389,7 +1622,7 @@ def mutation_conditions(
         }
     else:
         brief_for_prompt = {"id": brief.get("id"), "title": brief.get("title"), "prompt": compact_text(str(brief.get("prompt", brief)), 700)}
-    prompt = f"""Create one bold inspiration-mutation ACE-Step condition set.
+    base_prompt = f"""Create one bold inspiration-mutation ACE-Step condition set.
 
 It must stay faithful to this fictional brief and original Japanese OP task, but reinterpret the style/lyrics more boldly than incremental revision. It still competes under the same deterministic objective reviewer.
 
@@ -1412,83 +1645,79 @@ High-freedom lyric rule: if you change lyrics, write a fresh anime-OP lyric insp
 Do not summarize the plot, list setting nouns, copy distinctive brief/base-condition phrases, or simply add proper names.
 Do not use literal title terms, character names, or quoted concept names; such mutation lyrics are discarded by a deterministic input guard.
 Use newly invented metaphors, vows, sensory images, and emotional motion; keep the result singable."""
-    start = time.time()
-    raw = ""
-    llm_error = None
-    try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": "You create original inspiration mutations for ACE-Step inputs. Return JSON only."},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.7,
-            max_tokens=420,
+    attempts: list[dict[str, Any]] = []
+    errors: list[str] = []
+    parsed: dict[str, Any] = {}
+    normalized: dict[str, Any] | None = None
+    for attempt in range(3):
+        retry_note = f"\nPrevious validation errors: {json.dumps(errors, ensure_ascii=False)}" if errors else ""
+        start = time.time()
+        raw = ""
+        llm_error = None
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": "You create original inspiration mutations for ACE-Step inputs. Return JSON only."},
+                    {"role": "user", "content": base_prompt + retry_note},
+                ],
+                temperature=0.7,
+                max_tokens=420,
+            )
+            raw = response.choices[0].message.content or ""
+            parsed = extract_json(raw)
+        except Exception as exc:  # pragma: no cover - cluster serving edge cases.
+            llm_error = repr(exc)
+            parsed = {}
+        normalized, errors = validate_mutation_payload(parsed, base=base, plan=plan, brief=brief) if parsed else ({}, ["mutation returned no parseable JSON"])
+        if llm_error:
+            errors.append(llm_error)
+        attempts.append(
+            {
+                "attempt": attempt,
+                "raw_response": raw,
+                "parsed": parsed,
+                "validation_errors": errors,
+                "elapsed_sec": round(time.time() - start, 3),
+            }
         )
-        raw = response.choices[0].message.content or ""
-    except Exception as exc:  # pragma: no cover - cluster serving edge cases.
-        llm_error = repr(exc)
-    elapsed = time.time() - start
-    try:
-        parsed = extract_json(raw) if raw else {}
-    except ValueError:
-        parsed = {}
-    if not parsed:
-        parsed = {
-            "insight": "deterministic fallback mutation",
-            "caption": caption_from_plan(plan, GenerationConditions(
-                title=base.title,
-                mode=base.mode,
-                tempo_bpm=base.bpm,
-                valence=plan.valence,
-                arousal=plan.arousal,
-                arc=(),
-                instrumentation_hints=tuple(plan.instrumentation_hints),
-                seed=seed,
-            ), mutation_note="Bold alternate arrangement with stronger contrast and sharper section identities.", lyric_strategy=base.lyric_strategy),
-            "lyrics": base.lyrics,
-            "bpm": base.bpm,
-            "keyscale": base.keyscale,
+        if not errors:
+            break
+    if errors or normalized is None:
+        artifact = {
+            "raw_response": attempts[-1]["raw_response"] if attempts else "",
+            "parsed": parsed,
+            "mutation_valid": False,
+            "mutation_skipped": True,
+            "validation_errors": errors,
+            "retry_count": max(0, len(attempts) - 1),
+            "attempts": attempts,
+            "lyric_strategy": base.lyric_strategy,
+            "deterministic_creative_fallback_used": False,
         }
-    bpm = int(parsed.get("bpm") or base.bpm)
-    bpm = max(plan.tempo_range["min"], min(plan.tempo_range["max"], bpm))
-    parsed_caption = str(parsed.get("caption") or base.caption)
-    caption_fallback_reason = None
-    if contains_cjk(parsed_caption):
-        caption_fallback_reason = "mutation returned non-English/CJK caption; reused base caption with English mutation note"
-        parsed_caption = append_caption_once(base.caption, MUTATION_CAPTION_NOTE)
+        return None, artifact
+    parsed_caption = normalized["caption"]
     if base.lyric_strategy != "text" and VERBATIM_LYRIC_SUFFIX not in parsed_caption:
         parsed_caption += VERBATIM_LYRIC_SUFFIX
-    parsed_lyrics = normalize_section_tag_lines(str(parsed.get("lyrics") or base.lyrics))
-    lyrics_fallback_reason = None
-    if base.lyric_strategy.startswith("kana") and has_kanji(parsed_lyrics):
-        lyrics_fallback_reason = "mutation returned kanji under kana ACE lyric strategy; reused base lyrics"
-        parsed_lyrics = base.lyrics
-    elif not base.lyric_strategy.startswith("kana") and lyrics_are_kana_only(parsed_lyrics):
-        lyrics_fallback_reason = "mutation returned kana-only lyrics under text_verbatim strategy; reused base lyrics"
-        parsed_lyrics = base.lyrics
-    else:
-        literal_hits = literal_lyric_term_hits(parsed_lyrics, brief)
-        if literal_hits:
-            lyrics_fallback_reason = "mutation returned literal brief/title/proper terms under high-freedom lyric guard; reused base lyrics"
-            parsed_lyrics = base.lyrics
     mutated = replace(
         base,
         caption=parsed_caption,
-        lyrics=parsed_lyrics,
-        bpm=bpm,
-        keyscale=str(parsed.get("keyscale") or base.keyscale),
+        lyrics=normalized["lyrics"],
+        bpm=int(normalized["bpm"]),
+        keyscale=str(normalized["keyscale"]),
         seed=seed,
         batch_size=1,
     )
     artifact = {
-        "raw_response": raw,
+        "raw_response": attempts[-1]["raw_response"] if attempts else "",
         "parsed": parsed,
-        "llm_error": llm_error,
-        "elapsed_sec": round(elapsed, 3),
+        "mutation_valid": True,
+        "mutation_skipped": False,
+        "validation_errors": [],
+        "retry_count": max(0, len(attempts) - 1),
+        "attempts": attempts,
         "lyric_strategy": base.lyric_strategy,
-        "caption_fallback_reason": caption_fallback_reason,
-        "lyrics_fallback_reason": lyrics_fallback_reason,
+        "deterministic_creative_fallback_used": False,
         "lyrics_literal_term_hits": literal_lyric_term_hits(str(parsed.get("lyrics") or ""), brief),
         "conditions": asdict(mutated),
     }
@@ -1590,6 +1819,30 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
     write_json(run_dir / "symbolic_conditions_raw.json", {"raw_response": raw_conditions, "elapsed_sec": round(conditions_elapsed, 3), "fallback": None})
 
     objective_plan = objective_plan_from_music_plan(plan)
+    try:
+        ace_selected_controls, ace_selector_artifact = select_ace_controls(
+            brief=brief_raw,
+            plan=plan,
+            conditions=symbolic_conditions,
+            lyric_strategy=args.ace_lyric_style,
+            endpoint=args.endpoint,
+            model=args.director_model,
+        )
+    except Exception as exc:  # pragma: no cover - cluster serving edge cases.
+        flag = {
+            "status": "ACE_CONTROL_SELECTOR_FAILED",
+            "run_status": "failed_before_generation",
+            "deterministic_creative_fallback_used": False,
+            "error": repr(exc),
+            "brief": str(brief_path),
+            "run_dir": str(run_dir),
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
+        }
+        write_json(run_dir / "ACE_CONTROL_SELECTOR_FAILED.json", flag)
+        write_json(run_dir / "run_summary.json", flag)
+        print(json.dumps(flag, ensure_ascii=False, indent=2, default=json_default))
+        raise
+    write_json(run_dir / "ace_control_selector.json", ace_selector_artifact)
     ace_conditions = build_audio_conditions(
         brief_id=brief_path.stem,
         plan=plan,
@@ -1598,6 +1851,8 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         duration_sec=args.duration_sec,
         batch_size=args.batch_size,
         model_variant=args.ace_model_variant,
+        selected_controls=ace_selected_controls,
+        selector_artifact=ace_selector_artifact,
         lyric_strategy=args.ace_lyric_style,
         thinking=args.ace_thinking,
         lm_model_path=args.ace_lm_model_path,
@@ -1607,6 +1862,17 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
     )
     write_json(run_dir / "initial_ace_conditions.json", asdict(ace_conditions))
     write_json(run_dir / "step3_ace_conditions.json", asdict(ace_conditions))
+    if args.stop_after_step3:
+        summary = {
+            "brief": plan.title,
+            "run_dir": str(run_dir),
+            "run_status": "stopped_after_step3",
+            "step3_ace_conditions": str(run_dir / "step3_ace_conditions.json"),
+            "ace_control_selector_selected_controls": ace_selected_controls,
+            "deterministic_creative_fallback_used": False,
+        }
+        write_json(run_dir / "run_summary.json", summary)
+        return summary
 
     rounds: list[dict[str, Any]] = []
     elite: dict[str, Any] | None = None
@@ -1647,23 +1913,24 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
                 seed=args.seed + round_idx * 1000 + 777,
             )
             write_json(round_dir / "inspiration_mutation.json", mutation_artifact)
-            mutation_summary = generate(mutated, round_dir / "mutation_generation", backend="acestep")
-            write_json(round_dir / "mutation_generation_summary.json", asdict(mutation_summary))
-            if mutation_summary.wav_paths:
-                copy_if_exists(Path(mutation_summary.wav_paths[0]), round_dir / "step4.2_mutation_candidate.wav")
-            candidates.extend(
-                score_summary(
-                    summary=mutation_summary,
-                    objective_plan=objective_plan,
-                    conditions=mutated,
-                    role="mutation",
-                    out_dir=round_dir,
-                    lyric_alignment=args.lyric_alignment,
-                    demucs_device=args.demucs_device,
-                    whisper_device=args.whisper_device,
-                    whisper_compute_type=args.whisper_compute_type,
+            if mutated is not None:
+                mutation_summary = generate(mutated, round_dir / "mutation_generation", backend="acestep")
+                write_json(round_dir / "mutation_generation_summary.json", asdict(mutation_summary))
+                if mutation_summary.wav_paths:
+                    copy_if_exists(Path(mutation_summary.wav_paths[0]), round_dir / "step4.2_mutation_candidate.wav")
+                candidates.extend(
+                    score_summary(
+                        summary=mutation_summary,
+                        objective_plan=objective_plan,
+                        conditions=mutated,
+                        role="mutation",
+                        out_dir=round_dir,
+                        lyric_alignment=args.lyric_alignment,
+                        demucs_device=args.demucs_device,
+                        whisper_device=args.whisper_device,
+                        whisper_compute_type=args.whisper_compute_type,
+                    )
                 )
-            )
 
         if not candidates:
             raise RuntimeError(f"no ACE candidates generated for {brief_path.stem} round {round_idx}")
@@ -1864,6 +2131,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ace-use-cot-metas", action="store_true", help="Allow ACE-Step LM to rewrite/expand metadata.")
     parser.add_argument("--ace-use-cot-caption", action="store_true", help="Allow ACE-Step LM to rewrite/expand the caption.")
     parser.add_argument("--ace-use-cot-language", action="store_true", help="Allow ACE-Step LM to rewrite/expand language/lyrics semantics.")
+    parser.add_argument("--stop-after-step3", action="store_true", help="Debug/smoke mode: stop after writing step3_ace_conditions.json.")
     return parser.parse_args(argv)
 
 
