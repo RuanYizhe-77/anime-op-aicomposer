@@ -18,6 +18,14 @@ VOCAL_PROFILES: dict[str, str] = {
     "intimate_lead": "intimate Japanese lead vocal",
     "urgent_lead": "urgent Japanese lead vocal",
     "anthemic_dual_lead": "anthemic Japanese lead vocal with light backing responses",
+    "power_female_lead": "powerful Japanese female lead vocal",
+    "soft_female_lead": "soft Japanese female lead vocal",
+    "clear_male_lead": "clear Japanese male lead vocal",
+    "warm_male_lead": "warm Japanese male lead vocal",
+    "low_male_lead": "lower-register Japanese male lead vocal",
+    "androgynous_lead": "androgynous Japanese lead vocal",
+    "duet_male_female": "Japanese male and female duet lead vocals",
+    "group_unison": "Japanese group unison vocals with a clear lead line",
 }
 
 MIX_PROFILES: dict[str, str] = {
@@ -26,6 +34,16 @@ MIX_PROFILES: dict[str, str] = {
     "nocturnal_sparse": "restrained nocturnal production with subtle eerie accents",
     "bright_pop": "bright modern pop-rock production with crisp drums",
     "cinematic_dense": "cinematic full-band production with wide chorus lift",
+    "piano_rock": "piano-led modern rock production with steady drums",
+    "electro_rock": "electronic rock production with synth bass and punchy drums",
+    "orchestral_rock": "orchestral rock production with strings and distorted guitar",
+    "idol_pop_bright": "bright idol-pop production with tight rhythm and clean vocal mix",
+    "shoegaze_haze": "hazy guitar-pop production with wide reverb and soft edges",
+    "acoustic_warm": "warm acoustic band production with gentle percussion",
+    "synthwave_drive": "driving synthwave pop-rock production with pulsing bass",
+    "breakbeat_urgent": "urgent breakbeat rock production with aggressive drum motion",
+    "jazz_pop_light": "light jazz-pop production with piano, bass, and brushed drums",
+    "ambient_mystery": "ambient mystery production with sparse piano and distant textures",
 }
 
 SECTION_DESCRIPTORS: dict[str, str] = {
@@ -37,6 +55,17 @@ SECTION_DESCRIPTORS: dict[str, str] = {
     "cold_uncanny": "cold, uncanny",
     "anthemic_peak": "anthemic, explosive, energy peak",
     "bright_release": "bright release",
+    "whispered_opening": "whispered, intimate opening",
+    "lonely_space": "lonely, spacious",
+    "tense_pulse": "tense, pulsing",
+    "mysterious_swell": "mysterious, swelling",
+    "sparkling_motion": "sparkling, in motion",
+    "heroic_lift": "heroic lift",
+    "bittersweet_lift": "bittersweet lift",
+    "gentle_release": "gentle emotional release",
+    "chaotic_surge": "chaotic surge",
+    "decisive_climax": "decisive climax, energy peak",
+    "afterglow": "soft afterglow",
 }
 
 SECTION_TAG_STYLES: dict[str, str] = {
@@ -69,11 +98,20 @@ KEYSCALE_CANDIDATES: tuple[str, ...] = (
     "D major",
     "A major",
     "E major",
+    "F major",
+    "Bb major",
+    "Eb major",
+    "B major",
     "A minor",
     "E minor",
     "B minor",
     "D minor",
     "F# minor",
+    "F minor",
+    "C minor",
+    "G minor",
+    "C# minor",
+    "G# minor",
 )
 
 MODEL_VARIANTS: dict[str, str] = {
