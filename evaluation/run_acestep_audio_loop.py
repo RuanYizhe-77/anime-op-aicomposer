@@ -31,6 +31,7 @@ except ModuleNotFoundError:  # pragma: no cover - env-dependent fallback.
     from compose.llm_client import OpenAI
 
 from compose.acestep_audio import AudioGenerationConditions, AudioSummary
+from compose.ace_input_examples import FEWSHOT_PATH, get_acestep_fewshot_text
 from compose.ace_controls import (
     KEYSCALE_CANDIDATES,
     MODEL_VARIANTS,
@@ -47,6 +48,7 @@ from compose.conditions import plan_to_conditions
 from compose.generate import GenerationConditions, generate
 from compose.name import name_track
 from compose.plan import DEFAULT_ENDPOINT, DEFAULT_MODEL, MusicPlan, PlanSegment, load_brief, story_to_plan
+from evaluation.report_subjective_top3 import export_subjective_top3_artifacts
 from review.objective import ObjectivePlan, audio_objective_score, json_default
 from review.lyric_alignment import lyric_lines_from_ace_lyrics, run_lyric_alignment
 from review.subjective import describe_audio_with_qwen2_audio
@@ -296,7 +298,7 @@ def lyrics_are_kana_only(lyrics: str) -> bool:
 
 
 SECTION_TAG_RE = re.compile(
-    r"(\[(?:Intro|Verse|Pre-Chorus|Chorus|Bridge|Outro|Instrumental|Hook)[^\]\n]*\])",
+    r"(\[(?:Intro|Verse|Pre-Chorus|Chorus|Final Chorus|Bridge|Outro|Instrumental|Hook)[^\]\n]*\])",
     flags=re.IGNORECASE,
 )
 
@@ -438,6 +440,247 @@ def selector_payload(plan: MusicPlan, conditions: GenerationConditions) -> dict[
             "instrumentation_hints": list(conditions.instrumentation_hints),
         },
     }
+
+
+def _default_design_intent() -> dict[str, str]:
+    return {"hook_phrase": "", "emotional_arc": "", "anime_op_role": ""}
+
+
+def validate_ace_input_selection(
+    selection: dict[str, Any],
+    plan: MusicPlan,
+    conditions: GenerationConditions,
+    duration_sec: float,
+    lyric_strategy: str = "text",
+) -> dict[str, Any]:
+    """Validate direct ACE-Step caption/lyrics/metadata selection."""
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    selected = dict(selection or {})
+
+    caption = str(selected.get("caption", "")).strip()
+    if not caption:
+        errors.append("caption is required")
+    elif "Language: Japanese" not in caption:
+        caption = caption.rstrip(".") + ". Language: Japanese."
+        warnings.append('caption missing "Language: Japanese"; appended deterministically')
+    if caption and contains_cjk(caption):
+        errors.append("caption must be English/CJK-free")
+    if caption and has_forbidden_reference(caption):
+        errors.append("caption contains a real anime/song/company reference")
+
+    lyrics = normalize_section_tag_lines(str(selected.get("lyrics", "")).strip())
+    if not lyrics:
+        errors.append("lyrics are required")
+    tag_errors = validate_structure_tags(lyrics)
+    errors.extend(tag_errors)
+    lyric_lines = [line.strip() for line in lyrics.splitlines() if line.strip() and not line.strip().startswith("[")]
+    if not lyric_lines:
+        errors.append("lyrics must contain at least one non-tag lyric line")
+    elif not any(contains_cjk(line) for line in lyric_lines):
+        errors.append("lyrics must contain at least one Japanese lyric line outside tags")
+    if lyrics and has_forbidden_reference(lyrics):
+        errors.append("lyrics contain a real anime/song/company reference")
+    if lyric_strategy.startswith("kana") and has_kanji(lyrics):
+        errors.append("lyrics contain kanji under kana ACE lyric strategy")
+    if not lyric_strategy.startswith("kana") and lyric_strategy != "text" and lyrics_are_kana_only(lyrics):
+        errors.append("lyrics are kana-only under text_verbatim lyric strategy")
+
+    tempo_range = plan.tempo_range or {}
+    try:
+        bpm = int(selected.get("bpm"))
+    except (TypeError, ValueError):
+        bpm = int(conditions.tempo_bpm or tempo_range.get("min", 120))
+        warnings.append(f"bpm missing/invalid; defaulted to {bpm}")
+    min_bpm = int(tempo_range.get("min", bpm))
+    max_bpm = int(tempo_range.get("max", bpm))
+    clamped_bpm = max(min_bpm, min(max_bpm, bpm))
+    if clamped_bpm != bpm:
+        warnings.append(f"bpm clamped from {bpm} to {clamped_bpm}")
+    bpm = clamped_bpm
+
+    keyscale = str(selected.get("keyscale", "")).strip()
+    if keyscale not in KEYSCALE_CANDIDATES:
+        fallback_key = keyscale_for_mode(plan.mode)
+        if fallback_key not in KEYSCALE_CANDIDATES:
+            fallback_key = KEYSCALE_CANDIDATES[0]
+        warnings.append(f"keyscale {keyscale!r} outside allowed list; defaulted to {fallback_key}")
+        keyscale = fallback_key
+
+    timesignature = str(selected.get("timesignature") or "4/4").strip() or "4/4"
+    vocal_language = str(selected.get("vocal_language") or "Japanese").strip() or "Japanese"
+    try:
+        selected_duration = float(selected.get("duration_sec", duration_sec))
+    except (TypeError, ValueError):
+        selected_duration = float(duration_sec)
+        warnings.append(f"duration_sec missing/invalid; defaulted to {duration_sec}")
+    if abs(selected_duration - float(duration_sec)) > 0.001:
+        warnings.append(f"duration_sec normalized from {selected_duration} to requested {duration_sec}")
+    selected_duration = float(duration_sec)
+
+    design_intent = selected.get("design_intent")
+    if not isinstance(design_intent, dict):
+        design_intent = _default_design_intent()
+        warnings.append("design_intent missing/invalid; filled default empty fields")
+    else:
+        defaults = _default_design_intent()
+        design_intent = {key: str(design_intent.get(key, defaults[key])).strip() for key in defaults}
+
+    rendered_errors = validate_rendered_ace_inputs(caption, lyrics, lyric_strategy) if caption and lyrics else []
+    for error in rendered_errors:
+        if error not in errors:
+            errors.append(error)
+
+    normalized = {
+        "caption": caption,
+        "lyrics": lyrics + ("\n" if lyrics and not lyrics.endswith("\n") else ""),
+        "bpm": bpm,
+        "keyscale": keyscale,
+        "timesignature": timesignature,
+        "vocal_language": vocal_language,
+        "duration_sec": selected_duration,
+        "design_intent": design_intent,
+        "rationale": str(selected.get("rationale", "")).strip(),
+    }
+    return {"selected": normalized, "errors": errors, "warnings": warnings, "ok": not errors}
+
+
+def ace_input_selected_controls(ace_input: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "bpm": ace_input["bpm"],
+        "keyscale": ace_input["keyscale"],
+        "timesignature": ace_input["timesignature"],
+        "vocal_language": ace_input["vocal_language"],
+        "duration_sec": ace_input["duration_sec"],
+        "design_intent": ace_input["design_intent"],
+    }
+
+
+def select_ace_input(
+    *,
+    brief: dict[str, Any],
+    plan: MusicPlan,
+    conditions: GenerationConditions,
+    lyric_strategy: str,
+    endpoint: str,
+    model: str,
+    duration_sec: float = 75.0,
+    prev_revision_suggestions: list[dict[str, Any]] | None = None,
+    max_retries: int = 2,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    client = OpenAI(base_url=endpoint, api_key="EMPTY")
+    fewshot_text = get_acestep_fewshot_text(
+        brief=brief,
+        k=int(os.environ.get("AICOMPOSER_ACE_INPUT_FEWSHOTS", "3")),
+    )
+    errors: list[str] = []
+    attempts: list[dict[str, Any]] = []
+    selected: dict[str, Any] | None = None
+
+    for attempt in range(max_retries + 1):
+        compact_errors = json.dumps(errors[:3], ensure_ascii=False)
+        if len(compact_errors) > 800:
+            compact_errors = compact_errors[:800] + "..."
+        retry_note = f"\nPrevious validation errors to fix: {compact_errors}" if errors else ""
+        revision_note = ""
+        if prev_revision_suggestions:
+            revision_note = (
+                "\nPrevious reviewer suggestions to address:\n"
+                + json.dumps(prev_revision_suggestions, ensure_ascii=False, separators=(",", ":"))
+            )
+        prompt = f"""Write final direct ACE-Step inputs for this original Japanese anime opening.
+
+Return JSON only. Do not choose dictionary IDs. Do not output vocal_profile_id, mix_profile_id,
+section_descriptor_ids, section_tag_style, hook_policy, or caption_extra_phrases.
+
+BRIEF:
+{json.dumps(compact_brief_for_selector(brief), ensure_ascii=False, separators=(",", ":"))}
+
+PLAN_AND_CONDITIONS:
+{json.dumps(selector_payload(plan, conditions), ensure_ascii=False, separators=(",", ":"))}
+
+LYRIC_STRATEGY:
+{lyric_strategy} ({lyric_strategy_note(lyric_strategy)})
+
+LOCAL ACE-STEP FEWSHOTS:
+{fewshot_text}
+{revision_note}
+
+Return schema:
+{{"caption":"...","lyrics":"...","bpm":150,"keyscale":"E minor","timesignature":"4/4","vocal_language":"Japanese","duration_sec":75,"design_intent":{{"hook_phrase":"...","emotional_arc":"quiet/determined verse -> rising pre-chorus -> explosive chorus","anime_op_role":"first-season opening for the given story"}},"rationale":"..."}}
+
+Rules:
+- Write the final ACE-Step caption directly in English. Include Language: Japanese.
+- Caption describes style, mood, vocal, instruments, arrangement, and dynamic arc in prose. Do not put lyric lines in the caption.
+- Write final original Japanese lyrics directly with concise ACE section tags.
+- Length budget: write a compact 60-90 second OP excerpt ACE can sing completely. Use about 8-12 non-tag lyric lines total, keep each lyric line short, and avoid long multi-clause lines.
+- Prefer a short chorus hook that can repeat cleanly over a full verse lyric that may be cut off.
+- Use concise tags such as [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Bridge], [Final Chorus], [Outro]. Sparse descriptors like [Chorus - powerful] are allowed.
+- Caption and lyrics must be consistent with each other and with the fictional brief.
+- Use few-shots as style/format references only; do not copy their lyrics or story content.
+- No real anime, songs, artists, studios, labels, companies, or franchises.
+- bpm should sit inside plan.tempo_range when possible; code clamps regardless.
+- keyscale must be one of: {", ".join(KEYSCALE_CANDIDATES)}.
+- timesignature defaults to "4/4"; vocal_language defaults to "Japanese"; duration_sec must use {duration_sec}.
+- design_intent is required and short.{retry_note}"""
+        start = time.time()
+        raw = ""
+        llm_error = None
+        parsed: dict[str, Any] = {}
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": "You write direct ACE-Step music generation inputs. Return JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.2,
+                max_tokens=int(os.environ.get("AICOMPOSER_ACE_INPUT_MAX_TOKENS", "760")),
+            )
+            raw = response.choices[0].message.content or ""
+            parsed = extract_json(raw)
+        except Exception as exc:  # pragma: no cover - model-serving edge cases.
+            llm_error = repr(exc)
+            parsed = {}
+        validation = validate_ace_input_selection(
+            parsed,
+            plan=plan,
+            conditions=conditions,
+            duration_sec=duration_sec,
+            lyric_strategy=lyric_strategy,
+        ) if parsed else {"selected": {}, "errors": ["selector returned no parseable JSON"], "warnings": [], "ok": False}
+        attempt_errors = list(validation["errors"])
+        if llm_error:
+            attempt_errors.append(llm_error)
+        attempts.append(
+            {
+                "attempt": attempt,
+                "raw_response": raw,
+                "parsed": parsed,
+                "validation_errors": attempt_errors,
+                "validation_warnings": list(validation["warnings"]),
+                "elapsed_sec": round(time.time() - start, 3),
+            }
+        )
+        if not attempt_errors:
+            selected = dict(validation["selected"])
+            break
+        errors = attempt_errors
+
+    artifact = {
+        "ace_input_selector_raw_response": attempts[-1]["raw_response"] if attempts else "",
+        "ace_input_selector_selected_input": selected,
+        "ace_input_selector_validation_errors": errors if selected is None else [],
+        "ace_input_selector_retry_count": max(0, len(attempts) - 1),
+        "ace_input_selector_attempts": attempts,
+        "ace_input_fewshot_source": str(FEWSHOT_PATH) if FEWSHOT_PATH.exists() else "inline_fallback",
+        "previous_revision_suggestions": prev_revision_suggestions or [],
+        "deterministic_creative_fallback_used": False,
+    }
+    if selected is None:
+        raise RuntimeError("ACE_INPUT_SELECTOR_FAILED: " + "; ".join(errors))
+    return selected, artifact
 
 
 def select_ace_controls(
@@ -591,19 +834,30 @@ def build_audio_conditions(
         config_path = "acestep-v15-turbo"
         inference_steps = 8
         guidance_scale = 1.0
-    if selected_controls:
-        caption = caption or render_ace_caption(
-            plan=plan,
-            conditions=conditions,
-            selected_controls=selected_controls,
-            lyric_strategy=lyric_strategy,
-            verbatim_suffix=VERBATIM_LYRIC_SUFFIX,
-        )
-        lyrics = lyrics or lyrics_from_plan(plan, lyric_style=lyric_strategy, selected_controls=selected_controls)
-        bpm = int(selected_controls["bpm"])
-        keyscale = str(selected_controls["keyscale"])
+    if selected_controls or caption or lyrics:
+        selected_controls = dict(selected_controls or {})
+        old_dictionary_fields = {"vocal_profile_id", "mix_profile_id", "section_descriptor_ids", "section_tag_style", "hook_policy"}
+        if (caption is None or lyrics is None) and old_dictionary_fields.issubset(selected_controls):
+            caption = caption or render_ace_caption(
+                plan=plan,
+                conditions=conditions,
+                selected_controls=selected_controls,
+                lyric_strategy=lyric_strategy,
+                verbatim_suffix=VERBATIM_LYRIC_SUFFIX,
+            )
+            lyrics = lyrics or lyrics_from_plan(plan, lyric_style=lyric_strategy, selected_controls=selected_controls)
+        bpm = int(selected_controls.get("bpm", conditions.tempo_bpm))
+        keyscale = str(selected_controls.get("keyscale", keyscale_for_mode(plan.mode)))
         control_selector_payload = dict(selector_artifact or {})
-        control_selector_payload["ace_control_selector_selected_controls"] = selected_controls
+        control_selector_payload["ace_input_selector_selected_controls"] = selected_controls
+        control_selector_payload["ace_input_metadata"] = {
+            "bpm": bpm,
+            "keyscale": keyscale,
+            "timesignature": selected_controls.get("timesignature", "4/4"),
+            "vocal_language": selected_controls.get("vocal_language", "Japanese"),
+            "duration_sec": selected_controls.get("duration_sec", duration_sec),
+            "design_intent": selected_controls.get("design_intent", _default_design_intent()),
+        }
         control_selector_payload["deterministic_creative_fallback_used"] = False
     else:
         bpm = conditions.tempo_bpm
@@ -821,7 +1075,7 @@ def plot_round_radar(
         ax.fill(angles, values, color=color, alpha=0.10)
 
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, -0.18), ncol=1, fontsize=8)
-    ax.set_title("Round Objective Radar", fontsize=12, pad=18)
+    ax.set_title("Round Diagnostic Radar", fontsize=12, pad=18)
     if subjective:
         a3 = subjective.get("A3_kikaku_lyric_fit", {})
         if a3:
@@ -912,6 +1166,12 @@ def write_chain_markdown(
         "",
         f"![loop curve]({Path(curve_paths['png']).name})",
         "",
+        "## Subjective Top 3",
+        "",
+        f"- Policy: `{summary.get('final_selection_policy', 'objective_elite_preserved')}`",
+        f"- Top-3 JSON: `step6.4_subjective_top3.json`",
+        f"- Score trends: `step6.5_score_trends.png`",
+        "",
         "## Rounds",
         "",
         ]
@@ -933,6 +1193,7 @@ def write_chain_markdown(
                 "",
                 f"- Candidates: `{item['candidate_count']}`; valid after desk-reject gate: `{item.get('valid_candidate_count', item['candidate_count'])}`",
                 f"- Selected: `{selected['candidate_id']}` objective `{item['selected_objective_score']}` arc `{item['selected_arc_score']}` chorus_peak `{item['selected_chorus_is_peak']}`",
+                f"- Advisory: input_fit `{item.get('input_fit_score')}` qwen_listener `{item.get('qwen_listener_score')}` subjective `{item.get('subjective_score')}` reported `{item.get('reported_score')}`",
                 f"- Revision-only selection: `{item.get('selected_for_revision_only', False)}`",
                 f"- Elite after round: `{item['elite_objective_score']}`",
                 f"- Scores: `{rel_round}/step5.1_objective_scores.json`",
@@ -1020,6 +1281,302 @@ def compact_subjective(subjective: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+TIER_SCORES = {"low": 0.25, "mid": 0.60, "high": 0.90}
+
+
+def tier_to_score(value: Any) -> float:
+    return TIER_SCORES.get(str(value).strip().lower(), TIER_SCORES["mid"])
+
+
+def compute_input_fit_score(payload: dict[str, Any]) -> float:
+    score = (
+        0.26 * tier_to_score(payload.get("story_caption_fit"))
+        + 0.26 * tier_to_score(payload.get("story_lyric_fit"))
+        + 0.20 * tier_to_score(payload.get("fewshot_style_fit"))
+        + 0.18 * tier_to_score(payload.get("design_intent_fit"))
+        + 0.10 * tier_to_score(payload.get("metadata_fit"))
+    )
+    return round(max(0.0, min(1.0, score)), 3)
+
+
+def compute_listener_score(listener_fit: dict[str, Any]) -> float:
+    score = (
+        0.22 * tier_to_score(listener_fit.get("hook_impact"))
+        + 0.20 * tier_to_score(listener_fit.get("emotional_lift"))
+        + 0.18 * tier_to_score(listener_fit.get("anime_op_completion"))
+        + 0.14 * tier_to_score(listener_fit.get("vocal_delivery"))
+        + 0.12 * tier_to_score(listener_fit.get("arrangement_coherence"))
+        + 0.08 * tier_to_score(listener_fit.get("style_match"))
+        + 0.06 * tier_to_score(listener_fit.get("replay_value"))
+    )
+    return round(max(0.0, min(1.0, score)), 3)
+
+
+def compute_subjective_score(input_fit_score: float, qwen_listener_result: dict[str, Any]) -> dict[str, Any]:
+    if qwen_listener_result.get("available"):
+        subjective_score = 0.40 * input_fit_score + 0.60 * float(qwen_listener_result["listener_score"])
+        confidence = "medium"
+    else:
+        subjective_score = input_fit_score
+        confidence = "low"
+    return {
+        "input_fit_score": round(float(input_fit_score), 3),
+        "qwen_listener_score": qwen_listener_result.get("listener_score"),
+        "subjective_score": round(max(0.0, min(1.0, subjective_score)), 3),
+        "subjective_confidence": confidence,
+        "advisory_only": True,
+    }
+
+
+def ace_input_from_conditions(conditions: AudioGenerationConditions) -> dict[str, Any]:
+    metadata = conditions.ace_control_selector.get("ace_input_metadata", {}) if isinstance(conditions.ace_control_selector, dict) else {}
+    design_intent = metadata.get("design_intent") if isinstance(metadata, dict) else None
+    if not isinstance(design_intent, dict):
+        design_intent = _default_design_intent()
+    return {
+        "caption": conditions.caption,
+        "lyrics": conditions.lyrics,
+        "bpm": conditions.bpm,
+        "keyscale": conditions.keyscale,
+        "timesignature": (metadata or {}).get("timesignature", "4/4") if isinstance(metadata, dict) else "4/4",
+        "vocal_language": (metadata or {}).get("vocal_language", "Japanese") if isinstance(metadata, dict) else "Japanese",
+        "duration_sec": conditions.duration_sec,
+        "design_intent": design_intent,
+    }
+
+
+def judge_ace_input_fit(
+    *,
+    brief: dict[str, Any],
+    plan: MusicPlan,
+    ace_input: dict[str, Any],
+    official_fewshot_text: str,
+    endpoint: str,
+    model: str,
+) -> dict[str, Any]:
+    client = OpenAI(base_url=endpoint, api_key="EMPTY")
+    prompt = f"""Judge whether this direct ACE-Step input is reasonable before audio generation.
+Do not pretend to hear generated audio. Return compact JSON only.
+
+BRIEF:
+{json.dumps(compact_brief_for_selector(brief), ensure_ascii=False, separators=(",", ":"))}
+
+PLAN:
+{json.dumps(compact_plan(plan), ensure_ascii=False, separators=(",", ":"))}
+
+ACE_INPUT:
+{json.dumps({**ace_input, "caption": compact_text(str(ace_input.get("caption", "")), 700), "lyrics": compact_text(str(ace_input.get("lyrics", "")), 700)}, ensure_ascii=False, separators=(",", ":"))}
+
+OFFICIAL_FEWSHOT_STYLE_REFERENCE:
+{official_fewshot_text}
+
+Return schema:
+{{"story_caption_fit":"low|mid|high","story_lyric_fit":"low|mid|high","fewshot_style_fit":"low|mid|high","design_intent_fit":"low|mid|high","metadata_fit":"low|mid|high","reason":"...","ace_input_revision_suggestion":{{"caption":"...","lyrics":"...","metadata":"...","design_intent":"..."}}}}
+
+Rules:
+- Judge text input only, before audio exists.
+- fewshot_style_fit explicitly compares caption/lyrics/metadata format against the local few-shot style.
+- Do not penalize for missing actual generated hook impact.
+- Revision suggestions target direct ACE fields only; never dictionary IDs."""
+    start = time.time()
+    raw = ""
+    llm_error = None
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "You judge direct ACE-Step text inputs only. Return JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0,
+            max_tokens=520,
+        )
+        raw = response.choices[0].message.content or ""
+        parsed = extract_json(raw)
+    except Exception as exc:  # pragma: no cover - model-serving edge cases.
+        llm_error = repr(exc)
+        parsed = {}
+    if not parsed:
+        parsed = {
+            "story_caption_fit": "mid",
+            "story_lyric_fit": "mid",
+            "fewshot_style_fit": "mid",
+            "design_intent_fit": "mid",
+            "metadata_fit": "mid",
+            "reason": "input_fit judge unavailable; neutral advisory score used.",
+            "ace_input_revision_suggestion": {"caption": "", "lyrics": "", "metadata": "", "design_intent": ""},
+        }
+    for key in ("story_caption_fit", "story_lyric_fit", "fewshot_style_fit", "design_intent_fit", "metadata_fit"):
+        tier = str(parsed.get(key, "mid")).strip().lower()
+        parsed[key] = tier if tier in TIER_SCORES else "mid"
+    suggestion = parsed.get("ace_input_revision_suggestion")
+    if not isinstance(suggestion, dict):
+        suggestion = {"caption": "", "lyrics": "", "metadata": "", "design_intent": ""}
+    parsed["ace_input_revision_suggestion"] = {
+        "caption": str(suggestion.get("caption", "")),
+        "lyrics": str(suggestion.get("lyrics", "")),
+        "metadata": str(suggestion.get("metadata", "")),
+        "design_intent": str(suggestion.get("design_intent", "")),
+    }
+    parsed["input_fit_score"] = compute_input_fit_score(parsed)
+    parsed["raw_response"] = raw
+    if llm_error:
+        parsed["llm_error"] = llm_error
+    parsed["elapsed_sec"] = round(time.time() - start, 3)
+    parsed["advisory_only"] = True
+    return parsed
+
+
+def judge_listener_from_description(
+    *,
+    description: str,
+    brief: dict[str, Any],
+    plan: MusicPlan,
+    ace_input: dict[str, Any],
+    design_intent: dict[str, Any],
+    objective_summary: str,
+    endpoint: str,
+    model: str,
+) -> dict[str, Any]:
+    client = OpenAI(base_url=endpoint, api_key="EMPTY")
+    prompt = f"""Judge a Qwen2-Audio free-text description of a generated anime OP candidate.
+Return compact JSON only. The audio description is the only listening evidence.
+
+BRIEF:
+{json.dumps(compact_brief_for_selector(brief), ensure_ascii=False, separators=(",", ":"))}
+
+PLAN:
+{json.dumps(compact_plan(plan), ensure_ascii=False, separators=(",", ":"))}
+
+ACE_INPUT:
+{json.dumps({**ace_input, "caption": compact_text(str(ace_input.get("caption", "")), 550), "lyrics": compact_text(str(ace_input.get("lyrics", "")), 550)}, ensure_ascii=False, separators=(",", ":"))}
+
+DESIGN_INTENT:
+{json.dumps(design_intent, ensure_ascii=False, separators=(",", ":"))}
+
+OBJECTIVE_SUMMARY:
+{objective_summary}
+
+QWEN2_AUDIO_DESCRIPTION:
+{description}
+
+Return schema:
+{{"audio_summary":{{"detected_style":"","detected_vocal":"","detected_structure":"","main_strength":"","main_weakness":""}},"listener_fit":{{"hook_impact":"low|mid|high","emotional_lift":"low|mid|high","anime_op_completion":"low|mid|high","vocal_delivery":"low|mid|high","arrangement_coherence":"low|mid|high","style_match":"low|mid|high","replay_value":"low|mid|high"}},"revision_hint":{{"priority":"hook|emotion|vocal|arrangement|style|none","suggestion":""}}}}
+
+Do not output listener_score; code computes it from tiers."""
+    start = time.time()
+    raw = ""
+    llm_error = None
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "You judge a text audio description for advisory music fit. Return JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0,
+            max_tokens=520,
+        )
+        raw = response.choices[0].message.content or ""
+        parsed = extract_json(raw)
+    except Exception as exc:  # pragma: no cover - model-serving edge cases.
+        llm_error = repr(exc)
+        parsed = {}
+    if not parsed:
+        parsed = {
+            "audio_summary": {
+                "detected_style": "",
+                "detected_vocal": "",
+                "detected_structure": "",
+                "main_strength": "",
+                "main_weakness": "listener judge unavailable",
+            },
+            "listener_fit": {
+                "hook_impact": "mid",
+                "emotional_lift": "mid",
+                "anime_op_completion": "mid",
+                "vocal_delivery": "mid",
+                "arrangement_coherence": "mid",
+                "style_match": "mid",
+                "replay_value": "mid",
+            },
+            "revision_hint": {"priority": "none", "suggestion": ""},
+        }
+    listener_fit = parsed.get("listener_fit")
+    if not isinstance(listener_fit, dict):
+        listener_fit = {}
+    normalized_fit = {}
+    for key in ("hook_impact", "emotional_lift", "anime_op_completion", "vocal_delivery", "arrangement_coherence", "style_match", "replay_value"):
+        tier = str(listener_fit.get(key, "mid")).strip().lower()
+        normalized_fit[key] = tier if tier in TIER_SCORES else "mid"
+    parsed["listener_fit"] = normalized_fit
+    parsed["listener_score"] = compute_listener_score(normalized_fit)
+    parsed["raw_judge_response"] = raw
+    if llm_error:
+        parsed["llm_error"] = llm_error
+    parsed["elapsed_sec"] = round(time.time() - start, 3)
+    return parsed
+
+
+def run_qwen_audio_listener(
+    *,
+    audio_path: Path,
+    brief: dict[str, Any],
+    plan: MusicPlan,
+    ace_input: dict[str, Any],
+    objective_summary: str,
+    endpoint: str | None = None,
+    model: str | None = None,
+    musicqa_gpu: str | None = None,
+) -> dict[str, Any]:
+    if not endpoint or not model:
+        return {"available": False, "listener_score": None, "reason": "qwen listener disabled", "advisory_only": True}
+    try:
+        description = describe_audio_with_qwen2_audio(audio_path, musicqa_gpu=musicqa_gpu)
+    except Exception as exc:  # pragma: no cover - optional model availability.
+        return {"available": False, "listener_score": None, "reason": repr(exc), "advisory_only": True}
+    design_intent = ace_input.get("design_intent") if isinstance(ace_input.get("design_intent"), dict) else _default_design_intent()
+    judged = judge_listener_from_description(
+        description=description.text,
+        brief=brief,
+        plan=plan,
+        ace_input=ace_input,
+        design_intent=design_intent,
+        objective_summary=objective_summary,
+        endpoint=endpoint,
+        model=model,
+    )
+    return {
+        "available": True,
+        "audio_description": asdict(description),
+        "audio_summary": judged.get("audio_summary", {}),
+        "listener_fit": judged.get("listener_fit", {}),
+        "listener_score": judged.get("listener_score"),
+        "revision_hint": judged.get("revision_hint", {"priority": "none", "suggestion": ""}),
+        "raw_judge_response": judged.get("raw_judge_response", ""),
+        "elapsed_sec": judged.get("elapsed_sec"),
+        "advisory_only": True,
+    }
+
+
+def collect_direct_revision_suggestions(
+    *,
+    selected: dict[str, Any],
+    input_fit: dict[str, Any],
+    listener: dict[str, Any],
+) -> list[dict[str, Any]]:
+    suggestions: list[dict[str, Any]] = [
+        {"source": "objective_diagnostics", "objective_failure_hints": objective_revision_hints(selected)}
+    ]
+    input_suggestion = input_fit.get("ace_input_revision_suggestion")
+    if isinstance(input_suggestion, dict) and any(str(value).strip() for value in input_suggestion.values()):
+        suggestions.append({"source": "input_fit", **input_suggestion})
+    listener_hint = listener.get("revision_hint")
+    if isinstance(listener_hint, dict) and str(listener_hint.get("suggestion", "")).strip():
+        suggestions.append({"source": "qwen_listener", **listener_hint})
+    return suggestions[:4]
+
+
 AUDIO_JUDGE_SYSTEM = """You are the advisory anime OP music director for AI Composer.
 The deterministic audio objective reviewer is the hard gate; do not replace or alter its score.
 Read the objective features and, when present, the audio-listening description. Suggest concrete ACE-Step input edits only."""
@@ -1077,6 +1634,8 @@ Allowed CONTROL_JSON controls:
 - key_set: {{"control":"key_set","keyscale":"F# minor","reason":"..."}}
 - seed_delta: {{"control":"seed_delta","delta":97,"reason":"..."}}
 - model_variant_set: {{"control":"model_variant_set","model_variant":"turbo|sft","reason":"..."}}
+If suggesting lyrics_replace, keep it compact enough for ACE-Step to sing completely in 60-90 seconds:
+about 8-12 non-tag lyric lines total, short one-phrase lines, concise hook.
 Keep suggested_changes <=2. Do not output an objective score."""
     start = time.time()
     raw = ""
@@ -1167,8 +1726,10 @@ Return compact JSON only:
 {{"kikaku_lyric_fit":0.0,"verdict":"match|partial|mismatch","reason":"...","imagery_to_use":["..."],"suggested_change":{{"control":"lyrics_replace","lyrics":"...","reason":"..."}}}}
 
 Use kikaku_lyric_fit 0.0-1.0. A mismatch means the lyrics clearly use the wrong story, emotional premise, or genre.
-A partial means generic but not wrong. If you propose lyrics_replace, write fresh OP lyrics inspired by the brief's
-emotional premise; do not copy distinctive brief phrases, list setting nouns, or simply add proper names. {kana_rule}
+A partial means generic but not wrong. If you propose lyrics_replace, write fresh compact OP lyrics inspired by the brief's
+emotional premise; use about 8-12 non-tag lyric lines total so ACE-Step can sing them completely in 60-90 seconds.
+Keep each lyric line short, avoid long multi-clause lines, and do not copy distinctive brief phrases, list setting nouns,
+or simply add proper names. {kana_rule}
 This is advisory only and must not alter objective_score."""
     start = time.time()
     raw = ""
@@ -1498,8 +2059,10 @@ caption_append text must be English only, with no Japanese/Chinese characters.
 key_set keyscale must be one of: {", ".join(KEYSCALE_CANDIDATES)}.
 If you use lyrics_replace under a kana strategy, keep structure tags and write lyric lines in hiragana/kana only, with no kanji.
 If you use lyrics_replace under a text_verbatim strategy, use normal Japanese surface writing with kanji where natural; do not return phonetic kana-only readings.
-If you use lyrics_replace, write high-freedom original OP lyrics inspired by the fixed plan; do not summarize the plot,
-copy distinctive plan/brief phrases, or merely append story nouns/proper names to game the story fit.
+If you use lyrics_replace, write high-freedom original OP lyrics inspired by the fixed plan, but keep them short enough
+for ACE-Step to sing completely in 60-90 seconds: about 8-12 non-tag lyric lines total, short one-phrase lyric lines,
+and a concise chorus hook. Do not summarize the plot, copy distinctive plan/brief phrases, or merely append story
+nouns/proper names to game the story fit.
 Do not use literal title terms, character names, or quoted concept names; such lyric replacements are discarded by a deterministic input guard.
 Do not train or alter weights. Do not change the story. Inputs only."""
     start = time.time()
@@ -1642,6 +2205,7 @@ Caption must be English and include Language: Japanese.
 Current ACE lyric strategy: {base.lyric_strategy} ({lyric_strategy_note(base.lyric_strategy)}).
 Lyrics must be Japanese with structure tags. Under a kana strategy, lyric lines must be hiragana/kana only, no kanji. Under a text_verbatim strategy, use normal Japanese surface writing with kanji where natural; do not return phonetic kana-only readings.
 High-freedom lyric rule: if you change lyrics, write a fresh anime-OP lyric inspired by the brief's emotional premise.
+Length budget: keep mutation lyrics short enough for ACE-Step to sing completely in 60-90 seconds; use about 8-12 non-tag lyric lines total, each as a short vocal phrase.
 Do not summarize the plot, list setting nouns, copy distinctive brief/base-condition phrases, or simply add proper names.
 Do not use literal title terms, character names, or quoted concept names; such mutation lyrics are discarded by a deterministic input guard.
 Use newly invented metaphors, vows, sensory images, and emotional motion; keep the result singable."""
@@ -1819,18 +2383,20 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
     write_json(run_dir / "symbolic_conditions_raw.json", {"raw_response": raw_conditions, "elapsed_sec": round(conditions_elapsed, 3), "fallback": None})
 
     objective_plan = objective_plan_from_music_plan(plan)
+    official_fewshot_text = get_acestep_fewshot_text(brief=brief_raw, k=6)
     try:
-        ace_selected_controls, ace_selector_artifact = select_ace_controls(
+        ace_input, ace_selector_artifact = select_ace_input(
             brief=brief_raw,
             plan=plan,
             conditions=symbolic_conditions,
             lyric_strategy=args.ace_lyric_style,
             endpoint=args.endpoint,
             model=args.director_model,
+            duration_sec=args.duration_sec,
         )
     except Exception as exc:  # pragma: no cover - cluster serving edge cases.
         flag = {
-            "status": "ACE_CONTROL_SELECTOR_FAILED",
+            "status": "ACE_INPUT_SELECTOR_FAILED",
             "run_status": "failed_before_generation",
             "deterministic_creative_fallback_used": False,
             "error": repr(exc),
@@ -1838,11 +2404,13 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             "run_dir": str(run_dir),
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
         }
-        write_json(run_dir / "ACE_CONTROL_SELECTOR_FAILED.json", flag)
+        write_json(run_dir / "ACE_INPUT_SELECTOR_FAILED.json", flag)
         write_json(run_dir / "run_summary.json", flag)
         print(json.dumps(flag, ensure_ascii=False, indent=2, default=json_default))
         raise
-    write_json(run_dir / "ace_control_selector.json", ace_selector_artifact)
+    ace_selected_controls = ace_input_selected_controls(ace_input)
+    write_json(run_dir / "step3.0_ace_input_selector.json", ace_selector_artifact)
+    write_json(run_dir / "ace_input_selector.json", ace_selector_artifact)
     ace_conditions = build_audio_conditions(
         brief_id=brief_path.stem,
         plan=plan,
@@ -1851,6 +2419,8 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         duration_sec=args.duration_sec,
         batch_size=args.batch_size,
         model_variant=args.ace_model_variant,
+        caption=ace_input["caption"],
+        lyrics=ace_input["lyrics"],
         selected_controls=ace_selected_controls,
         selector_artifact=ace_selector_artifact,
         lyric_strategy=args.ace_lyric_style,
@@ -1868,7 +2438,7 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             "run_dir": str(run_dir),
             "run_status": "stopped_after_step3",
             "step3_ace_conditions": str(run_dir / "step3_ace_conditions.json"),
-            "ace_control_selector_selected_controls": ace_selected_controls,
+            "ace_input_selector_selected_controls": ace_selected_controls,
             "deterministic_creative_fallback_used": False,
         }
         write_json(run_dir / "run_summary.json", summary)
@@ -1955,27 +2525,51 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             elite_subjective = None
 
         selected_conditions = conditions_from_candidate(selected, round_conditions)
-        a2_text, a2_payload = maybe_a2_description(args, Path(selected["wav"]))
-        if a2_payload:
-            write_json(round_dir / "musicqa_description.json", a2_payload)
-        subjective = judge_audio_fit(
-            plan=plan,
-            conditions=selected_conditions,
-            candidate=selected,
-            endpoint=args.endpoint,
-            model=args.director_model,
-            a2_text=a2_text,
-        )
-        a3 = judge_kikaku_lyric_fit(
+        selected_ace_input = ace_input_from_conditions(selected_conditions)
+        input_fit = judge_ace_input_fit(
             brief=brief_raw,
-            conditions=selected_conditions,
+            plan=plan,
+            ace_input=selected_ace_input,
+            official_fewshot_text=official_fewshot_text,
             endpoint=args.endpoint,
             model=args.director_model,
         )
-        subjective = attach_a3_to_subjective(subjective, a3)
+        qwen_listener = run_qwen_audio_listener(
+            audio_path=Path(selected["wav"]),
+            brief=brief_raw,
+            plan=plan,
+            ace_input=selected_ace_input,
+            objective_summary=audio_a1_text(selected),
+            endpoint=args.endpoint if args.subjective_route == "a1+a2" else None,
+            model=args.director_model if args.subjective_route == "a1+a2" else None,
+            musicqa_gpu=args.musicqa_gpu,
+        )
+        subjective_scores = compute_subjective_score(float(input_fit["input_fit_score"]), qwen_listener)
+        reported_score = round(
+            0.70 * float(selected["objective"]["objective_score"])
+            + 0.30 * float(subjective_scores["subjective_score"]),
+            3,
+        )
+        subjective = {
+            "route": "minimal_v1_input_fit+qwen_listener",
+            "input_fit": input_fit,
+            "qwen_listener": qwen_listener,
+            **subjective_scores,
+            "reported_score": reported_score,
+            "advisory_only": True,
+            "selection_uses": "objective_score_only",
+            "objective_feature_text": audio_a1_text(selected),
+            "A3_kikaku_lyric_fit": {},
+            "flags": [],
+        }
         write_json(round_dir / "subjective.json", subjective)
         if elite is selected:
             elite_subjective = subjective
+        revision_suggestions = collect_direct_revision_suggestions(
+            selected=selected,
+            input_fit=input_fit,
+            listener=qwen_listener,
+        )
         best_base = best_role(candidates, "base")
         mutation_candidate = best_role(candidates, "mutation")
         radar_paths = plot_round_radar(
@@ -1998,9 +2592,16 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             "selected_objective_score": selected["objective"]["objective_score"],
             "selected_arc_score": selected["objective"]["arc"]["score"],
             "selected_chorus_is_peak": selected["objective"]["arc"]["chorus_is_peak"],
+            "input_fit_score": subjective_scores["input_fit_score"],
+            "qwen_listener_score": subjective_scores["qwen_listener_score"],
+            "subjective_score": subjective_scores["subjective_score"],
+            "subjective_confidence": subjective_scores["subjective_confidence"],
+            "reported_score": reported_score,
+            "reported_score_note": "informational only; selection and elite update use objective_score",
             "elite_objective_score": elite["objective"]["objective_score"] if elite else None,
             "elite_wav": elite["wav"] if elite else None,
             "subjective": subjective,
+            "revision_suggestions": revision_suggestions,
             "mutation": mutation_artifact,
             "radar": radar_paths,
         }
@@ -2020,16 +2621,48 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         write_json(round_dir / "step5.4_lyric_alignment.json", aggregate_lyric_alignment(candidates))
 
         if round_idx + 1 < args.rounds:
-            ace_conditions, revision = revise_audio_conditions(
-                previous=selected_conditions,
+            next_ace_input, next_selector_artifact = select_ace_input(
                 brief=brief_raw,
                 plan=plan,
-                selected=selected,
-                subjective=subjective,
+                conditions=symbolic_conditions,
+                lyric_strategy=args.ace_lyric_style,
                 endpoint=args.endpoint,
                 model=args.director_model,
-                next_seed=args.seed + (round_idx + 1) * 100,
+                duration_sec=args.duration_sec,
+                prev_revision_suggestions=revision_suggestions,
             )
+            next_selected_controls = ace_input_selected_controls(next_ace_input)
+            ace_conditions = build_audio_conditions(
+                brief_id=brief_path.stem,
+                plan=plan,
+                conditions=symbolic_conditions,
+                seed=args.seed + (round_idx + 1) * 100,
+                duration_sec=args.duration_sec,
+                batch_size=args.batch_size,
+                model_variant=selected_conditions.model_variant,
+                caption=next_ace_input["caption"],
+                lyrics=next_ace_input["lyrics"],
+                selected_controls=next_selected_controls,
+                selector_artifact=next_selector_artifact,
+                lyric_strategy=args.ace_lyric_style,
+                thinking=selected_conditions.thinking,
+                lm_model_path=selected_conditions.lm_model_path,
+                use_cot_metas=selected_conditions.use_cot_metas,
+                use_cot_caption=selected_conditions.use_cot_caption,
+                use_cot_language=selected_conditions.use_cot_language,
+            )
+            revision = {
+                "revision_mode": "minimal_v1_direct_ace_input_regeneration",
+                "previous_conditions": asdict(selected_conditions),
+                "revision_suggestions": revision_suggestions,
+                "ace_input_selector": next_selector_artifact,
+                "next_ace_input": next_ace_input,
+                "next_selected_controls": next_selected_controls,
+                "next_conditions": asdict(ace_conditions),
+                "deterministic_creative_fallback_used": False,
+                "skipped_old_structured_control_patch_path": True,
+                "selection_unchanged": "objective_score + lyric_adherence tie-break",
+            }
             write_json(run_dir / f"revision_{round_idx:02d}_to_{round_idx + 1:02d}.json", revision)
 
     if elite is None:
@@ -2040,6 +2673,7 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
     shutil.copyfile(Path(elite["wav"]), run_dir / "step6.1_final_OP.wav")
     write_json(final_dir / "selected_candidate.json", elite)
     write_json(final_dir / "selected_subjective.json", elite_subjective or {})
+    subjective_top3 = export_subjective_top3_artifacts(run_dir=run_dir, records=rounds)
 
     final_objective_for_name = {
         "objective_score": elite["objective"]["objective_score"],
@@ -2068,6 +2702,11 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
             "selected_objective_score": item["selected_objective_score"],
             "selected_arc_score": item["selected_arc_score"],
             "selected_chorus_is_peak": item["selected_chorus_is_peak"],
+            "input_fit_score": item.get("input_fit_score"),
+            "qwen_listener_score": item.get("qwen_listener_score"),
+            "subjective_score": item.get("subjective_score"),
+            "subjective_confidence": item.get("subjective_confidence"),
+            "reported_score": item.get("reported_score"),
             "elite_objective_score": item["elite_objective_score"],
         }
         for item in rounds
@@ -2083,6 +2722,16 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
         "elite_arc_score": elite["objective"]["arc"]["score"],
         "elite_chorus_is_peak": elite["objective"]["arc"]["chorus_is_peak"],
         "elite_wav": str(final_dir / "candidate.wav"),
+        "elite_input_fit_score": (elite_subjective or {}).get("input_fit_score"),
+        "elite_qwen_listener_score": (elite_subjective or {}).get("qwen_listener_score"),
+        "elite_subjective_score": (elite_subjective or {}).get("subjective_score"),
+        "elite_subjective_confidence": (elite_subjective or {}).get("subjective_confidence"),
+        "elite_reported_score": (elite_subjective or {}).get("reported_score"),
+        "subjective_advisory_only": True,
+        "final_selection_policy": "objective_elite_preserved; subjective_top3_exported_from_legal_round_selected",
+        "subjective_top3": subjective_top3.get("top3", []),
+        "subjective_top3_dir": subjective_top3.get("artifact_dir"),
+        "score_trends": subjective_top3.get("score_trends"),
         "elite_kikaku_lyric_fit": (elite_subjective or {}).get("A3_kikaku_lyric_fit", {}).get("kikaku_lyric_fit"),
         "elite_subjective_flags": (elite_subjective or {}).get("flags", []),
         "track_name": asdict(track_name),
@@ -2097,7 +2746,7 @@ def run_brief(args: argparse.Namespace, brief_path: Path) -> dict[str, Any]:
     return summary
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run ACE-Step audio gacha/revise loop.")
     parser.add_argument("--brief", type=Path, action="append", required=True)
     parser.add_argument("--output-root", type=Path, default=Path("outputs/loops"))
@@ -2132,11 +2781,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ace-use-cot-caption", action="store_true", help="Allow ACE-Step LM to rewrite/expand the caption.")
     parser.add_argument("--ace-use-cot-language", action="store_true", help="Allow ACE-Step LM to rewrite/expand language/lyrics semantics.")
     parser.add_argument("--stop-after-step3", action="store_true", help="Debug/smoke mode: stop after writing step3_ace_conditions.json.")
-    return parser.parse_args(argv)
+    return parser.parse_args()
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
+def main() -> None:
+    args = parse_args()
     if args.rounds < 1:
         raise ValueError("--rounds must be >= 1")
     if args.batch_size < 1:

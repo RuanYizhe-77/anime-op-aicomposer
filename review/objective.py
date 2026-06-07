@@ -1142,6 +1142,9 @@ def audio_objective_score(
     wav_path: Path,
     *,
     transcript_text: str | None = None,
+    # Minimal V1 changes the score scale from the old 5-axis blend to a
+    # lyric-adherence + soundness blend. This threshold must be re-tuned
+    # empirically by callers; keeping the default preserves API compatibility.
     threshold: float = 0.72,
 ) -> AudioObjectiveResult:
     features = extract_audio_features(wav_path, plan)
@@ -1151,22 +1154,11 @@ def audio_objective_score(
     soundness = score_audio_soundness(features)
     vocal = score_audio_vocal(plan, transcript_text=transcript_text)
     if plan.lyrics:
-        vocal_score = 0.30 * vocal["rhyme"] + 0.30 * vocal["prosody"] + 0.40 * vocal["lyric_adherence"]
-        objective_score = (
-            0.168 * congruence["score"]
-            + 0.252 * arc["score"]
-            + 0.210 * hook["score"]
-            + 0.210 * soundness["score"]
-            + 0.160 * vocal_score
-        )
+        lyric_score = 0.70 * vocal["lyric_adherence"] + 0.30 * vocal["prosody"]
+        objective_score = 0.65 * lyric_score + 0.35 * soundness["score"]
     else:
-        vocal_score = 0.0
-        objective_score = (
-            0.20 * congruence["score"]
-            + 0.30 * arc["score"]
-            + 0.25 * hook["score"]
-            + 0.25 * soundness["score"]
-        )
+        lyric_score = 0.0
+        objective_score = soundness["score"]
     top_fix: dict[str, str] = {}
     if vocal.get("desk_reject"):
         top_fix = {
@@ -1192,9 +1184,11 @@ def audio_objective_score(
         "soundness": soundness,
         "vocal": {
             **vocal,
-            "score": round(vocal_score, 3),
+            "score": round(lyric_score, 3),
         },
+        "lyric_score": round(lyric_score, 3),
         "objective_score": round(_clamp01(objective_score), 3),
+        "scoring_policy": "minimal_v1_lyrics_soundness_only",
     }
     subjective = {
         "A1_feature_text": (
@@ -1209,18 +1203,21 @@ def audio_objective_score(
     decision = {
         "passed": objective["objective_score"] >= threshold and not desk_reject,
         "threshold": threshold,
+        "threshold_note": "Minimal V1 score scale changed to lyric_score + soundness; threshold requires empirical re-tuning.",
         "desk_reject": desk_reject,
         "desk_reject_axes": ["lyric_adherence"] if desk_reject else [],
         "selected": False,
         "top_fix": top_fix,
     }
     breakdown = (
-        "Audio rubric weights: congruence=0.20, arc=0.30, hook=0.25, soundness=0.25; vocal variant shrinks A-D and adds vocal=0.16.",
+        "Audio scoring policy minimal_v1_lyrics_soundness_only: objective_score uses only lyric_score + soundness.",
+        "Weights with lyrics: lyric_score=(0.70*lyric_adherence + 0.30*prosody); objective_score=0.65*lyric_score + 0.35*soundness. Without lyrics: objective_score=soundness.",
+        "Arc, hook, and congruence are diagnostic-only in Minimal V1 and do not enter objective_score.",
         f"Arc: target={arc['target_curve']}, realized={arc['realized_energy_curve']}, chorus_peak={arc['chorus_is_peak']}, score={arc['score']}",
         f"Hook: repeated_sections={hook['repeated_sections']}, chorus_detected={hook['chorus_detected']}, score={hook['score']}",
         f"Congruence: tempo={features.tempo_bpm}, key={features.detected_key} {features.detected_mode}, score={congruence['score']}",
         f"Soundness: clipping={features.clipping_ratio}, silence={features.silence_ratio}, score={soundness['score']}",
-        f"Vocal: lyric_adherence={vocal['lyric_adherence']}, raw={vocal.get('alignment_raw_similarity')}, desk_reject={desk_reject}",
+        f"Vocal: lyric_adherence={vocal['lyric_adherence']}, prosody={vocal['prosody']}, lyric_score={round(lyric_score, 3)}, raw={vocal.get('alignment_raw_similarity')}, desk_reject={desk_reject}",
     )
     return AudioObjectiveResult(
         objective=objective,

@@ -129,7 +129,9 @@ FORBIDDEN_REFERENCE_RE = re.compile(
 )
 
 CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
-SECTION_TAG_RE = re.compile(r"^\[(Intro|Verse|Pre-Chorus|Chorus|Bridge|Outro|Instrumental|Hook)(?:[^\]]*)\]$")
+SECTION_TAG_RE = re.compile(
+    r"^\[(Intro|Verse(?:\s+\d+)?|Pre-Chorus|Chorus|Final Chorus|Bridge|Outro|Instrumental|Hook)(?:\s*-\s*[^\]]*)?\]$"
+)
 
 
 @dataclass(frozen=True)

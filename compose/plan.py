@@ -126,10 +126,10 @@ def affect_float(value: Any, kind: str) -> float:
 
 def extract_json(text: str) -> dict[str, Any]:
     fenced = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
-    options = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
-    for option in options:
+    candidates = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
+    for candidate in candidates:
         try:
-            return json.loads(option.strip())
+            return json.loads(candidate.strip())
         except json.JSONDecodeError:
             continue
     raise ValueError(f"could not parse JSON from model output:\n{text}")
@@ -1047,8 +1047,10 @@ def build_kikaku_plan_prompt(brief: AnimeBrief, include_lyrics: bool = False, re
         lyric_schema = ""","lyrics":[{"segment_label":"matching section label","text_japanese":"original Japanese line","reading_kana":"kana reading"}]"""
         lyric_constraints = """
 - HARD lyric rule: one or two compact ORIGINAL Japanese lines per arc segment; Japanese text only, kana reading only, no romaji.
+- Length budget for ACE-Step: write a short OP excerpt that can be sung completely in 60-90 seconds.
+- Keep the whole top-level lyrics array to 6-8 sung lines total, each line short enough for one vocal phrase; avoid long multi-clause lines.
 - Put lyrics in the top-level "lyrics" array, never inside section objects.
-- Keep lyric lines compact but singable; longer/full sections may use two lines.
+- Keep lyric lines compact but singable; do not write full TV-size lyrics.
 - High-freedom lyric rule: read the whole kikaku, then write a fresh anime-OP lyric that feels inspired by the story's
   emotional premise. Do NOT summarize the plot, list setting nouns, or mechanically select keywords from the brief.
 - Avoid copying distinctive phrases from any brief field. Use title/core proper nouns only sparingly when musically
@@ -1112,8 +1114,10 @@ def build_plan_prompt(brief: AnimeBrief, include_lyrics: bool = False, retry_not
         lyric_schema = ""","lyrics":[{"segment_label":"matching section label","text_japanese":"original Japanese line","reading_kana":"kana reading"}]"""
         lyric_constraints = """
 - HARD lyric rule: one or two compact ORIGINAL Japanese lines per arc segment; Japanese text only, kana reading only, no romaji.
+- Length budget for ACE-Step: write a short OP excerpt that can be sung completely in 60-90 seconds.
+- Keep the whole top-level lyrics array to 6-8 sung lines total, each line short enough for one vocal phrase; avoid long multi-clause lines.
 - Put lyrics in the top-level "lyrics" array, never inside section objects.
-- Keep lyric lines compact but singable; longer/full sections may use two lines."""
+- Keep lyric lines compact but singable; do not write full TV-size lyrics."""
     retry_block = f"\nPREVIOUS OUTPUT FAILED VALIDATION: {retry_note}\nFix that exactly.\n" if retry_note else ""
     brief_json = {
         "title": brief.title_working,

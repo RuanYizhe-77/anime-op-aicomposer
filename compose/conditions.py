@@ -23,10 +23,10 @@ from review.objective import plan_arc_to_unit, realized_arc_to_unit
 
 def extract_json(text: str) -> dict[str, Any]:
     fenced = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
-    options = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
-    for option in options:
+    candidates = fenced if fenced else re.findall(r"\{.*\}", text, flags=re.DOTALL)
+    for candidate in candidates:
         try:
-            return json.loads(option.strip())
+            return json.loads(candidate.strip())
         except json.JSONDecodeError:
             continue
     raise ValueError(f"could not parse JSON from model output:\n{text}")

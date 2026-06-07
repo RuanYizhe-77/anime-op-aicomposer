@@ -1,0 +1,137 @@
+{
+  "source": "Real ACE-Step 1.5 official examples extracted from https://github.com/ace-step/ACE-Step-1.5/tree/main/examples/text2music (text2music, language=ja). Caption = natural-language English style/mood/instrument/vocal/arrangement description with the dynamic arc encoded as prose; lyrics = concise section tags + kana/kanji Japanese lines. Use as STYLE/FORMAT references, not content to copy.",
+  "examples": [
+    {
+      "caption": "An energetic J-rock anime opening with powerful electric guitars, driving drums, and passionate male vocals. Features intense guitar riffs, dynamic tempo changes, and an anthemic chorus perfect for battle scenes.",
+      "lyrics": "[Intro]\n\n[Verse 1]\n燃え上がる魂 止められない\n運命の扉を今 蹴り開けろ\n誰にも負けない この意志を胸に\n立ち向かう勇気が 力になる\n\n[Pre-Chorus]\n迷いなんて捨てて\n前だけを見つめて\n\n[Chorus]\n走り出せ 限界を超えて\n叫び続けろ 夢の果てまで\n何度でも立ち上がれ\nこの手で掴み取れ 明日を\n\n[Verse 2]\n傷ついた過去も 涙の夜も\n全部が今の俺を作ってきた\n仲間がいるから 怖くはない\n一緒に進もう その先へ\n\n[Pre-Chorus]\n諦めるなんて\n俺らしくないだろ\n\n[Chorus]\n走り出せ 限界を超えて\n叫び続けろ 夢の果てまで\n何度でも立ち上がれ\nこの手で掴み取れ 明日を\n\n[Bridge]\n暗闇の中でも 光は見える\n信じる心が 道を照らす\n\n[Final Chorus]\n走り出せ 限界を超えて\n叫び続けろ 夢の果てまで\n何度でも立ち上がれ\nこの手で掴み取れ 明日を\n輝く未来を\n\n[Outro]",
+      "bpm": 178,
+      "keyscale": "E minor",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 240,
+      "notes": "Shounen battle OP. J-rock, passionate male vocals, fast, anthemic chorus for battle scenes; caption encodes dynamic tempo changes.",
+      "source_file": "examples/text2music/example_131.json"
+    },
+    {
+      "caption": "A powerful anime battle theme with orchestral strings, epic brass, and intense choir. Features dramatic male vocals building to an explosive climax perfect for final confrontation scenes.",
+      "lyrics": "[Intro]\n\n[Verse 1]\n剣を握りしめ 立ち上がれ\n守るべきものが ここにある\n血塗られた大地を 踏みしめて\n最後の戦いが 始まる\n\n[Pre-Chorus]\n恐れるな 退くな\n仲間の想いを背負って\n\n[Chorus]\n今こそ立ち向かえ\n運命を切り開け\n命燃やし尽くしても\n譲れないものがある\n勝利を掴み取れ\n\n[Verse 2]\n幾千の夜を 越えてきた\n修羅の道を 歩んできた\nすべてはこの時の ために\n覚悟は決まった\n\n[Chorus]\n今こそ立ち向かえ\n運命を切り開け\n命燃やし尽くしても\n譲れないものがある\n\n[Bridge]\n\n[Final Chorus]\n今こそ立ち向かえ\n運命を切り開け\n英雄の魂よ\n永遠に輝け\n\n[Outro]",
+      "bpm": 155,
+      "keyscale": "D minor",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 214,
+      "notes": "Epic battle theme. Orchestral strings, epic brass, intense choir, dramatic male vocals; high tension and cinematic.",
+      "source_file": "examples/text2music/example_141.json"
+    },
+    {
+      "caption": "An intense visual kei rock anthem with heavy distorted guitars, dramatic orchestral arrangements, and theatrical male vocals. Features dark gothic atmosphere with powerful emotional crescendos.",
+      "lyrics": "[Intro]\n\n[Verse 1]\n闇に堕ちた 天使の羽根\n血に染まった 薔薇の棘\n誰も知らない 孤独の檻で\n叫び続ける 救いを求めて\n\n[Pre-Chorus]\n壊れそうな心を\n抱きしめてくれ\n\n[Chorus]\n永遠の闇の中で\n光を探し続ける\n傷だらけの翼で\nそれでも飛び立つ\n愛という名の 呪縛から\n逃れられない 運命\n\n[Verse 2]\n鏡に映る 偽りの顔\n本当の自分は どこにいる\n仮面を外せば 見えるのは\n醜い傷跡 だけなのか\n\n[Chorus]\n永遠の闘の中で\n光を探し続ける\n傷だらけの翼で\nそれでも飛び立つ\n\n[Bridge]\n月が照らす 墓標の前で\n誓いを立てる 生きると\n\n[Final Chorus]\n永遠の闇を切り裂いて\n光になってみせる\n傷だらけの翼で\n必ず飛び立つ\n\n[Outro]",
+      "bpm": 165,
+      "keyscale": "B minor",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 210,
+      "notes": "Dark visual-kei rock anthem. Heavy distorted guitars, dramatic orchestration, theatrical; minor key, intense.",
+      "source_file": "examples/text2music/example_135.json"
+    },
+    {
+      "caption": "A sweet and dreamy J-pop idol song with sparkling synths, cute vocal harmonies, and an uplifting dance beat. Features bright piano melodies and cheerful female vocals perfect for a summer festival.",
+      "lyrics": "[Intro]\nキラキラ輝く夏が来た!\n\n[Verse 1]\n朝の光が窓を叩いて\n今日も始まる 特別な一日\nお気に入りの服を選んで\n鏡の前で くるっと回る\n\n[Pre-Chorus]\nドキドキが止まらない\n会いたい気持ちが溢れ出す\n\n[Chorus]\nキラキラ 輝いて\n夢見る少女のままで\nふわふわ 舞い上がれ\n君と過ごす この夏を\n忘れない 絶対に\n\n[Verse 2]\n待ち合わせの場所 走って向かう\n遅刻しちゃうかも ごめんね\n君の笑顔が見えた瞬間\n心臓バクバク 顔が熱い\n\n[Pre-Chorus]\nこの気持ち伝えたい\nでもちょっと恥ずかしいな\n\n[Chorus]\nキラキラ 輝いて\n夢見る少女のままで\nふわふわ 舞い上がれ\n君と過ごす この夏を\n忘れない 絶対に\n\n[Bridge]\n花火が夜空に咲いて\n二人の影が重なる\n\n[Outro]\nキラキラ 輝く夏\n君とずっと一緒にいたい",
+      "bpm": 128,
+      "keyscale": "G major",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 210,
+      "notes": "Idol J-pop. Sparkling synths, cute vocal harmonies, uplifting dance beat; bright major key.",
+      "source_file": "examples/text2music/example_132.json"
+    },
+    {
+      "caption": "A cheerful school idol group song with bouncy synths, handclaps, and energetic multi-voice female vocals. Features call-and-response sections and an ultra-catchy dance chorus.",
+      "lyrics": "[Intro]\nHey! Hey! Hey!\nみんな準備はいい?\n\n[Verse 1]\n朝起きたら 鏡の前で\nポーズ決めて ウインクして\n今日も一日 全力で\nアイドル魂 見せつけろ!\n\n[Pre-Chorus]\n\n笑顔が一番の武器だよ\n\n[Chorus]\nキュンキュン させちゃうぞ\nハートを撃ち抜いて\nドキドキ 止まらない\n私たちについてきて!\nLa La La 歌おう\nみんなで一緒に\n最高のステージを\n届けるよ!\n\n[Verse 2]\nレッスン毎日 汗だくで\n夢に向かって 走り続ける\n辛い時も 仲間がいるから\n絶対に 諦めない!\n\n[Chorus]\nキュンキュン させちゃうぞ\nハートを撃ち抜いて\nドキドキ 止まらない\n私たちについてきて!\n\n[Outro]\nありがとう みんな大好き!\nまた会おうね!",
+      "bpm": 145,
+      "keyscale": "Bb major",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 200,
+      "notes": "School-idol group song. Bouncy synths, handclaps, energetic multi-voice female vocals; cheerful.",
+      "source_file": "examples/text2music/example_144.json"
+    },
+    {
+      "caption": "A high-energy anime ending theme with electronic dance beats, catchy synth hooks, and bright female vocals. Features uplifting melodies and an infectious chorus perfect for credits sequences.",
+      "lyrics": "[Intro]\n\n[Verse 1]\n放課後の教室 夕日が差して\n今日も一日 頑張ったね\n明日への期待 胸に秘めて\n家路を急ぐ 帰り道\n\n[Pre-Chorus]\nいつもの景色が\n特別に見える\n\n[Chorus]\nShining Days 輝く毎日\n君がいるから 笑顔になれる\nどんな時も 一緒にいよう\n最高の仲間と\nShining Days\n\n[Verse 2]\n些細なことで 笑い合って\nくだらない話で 盛り上がる\nこんな日々が 続けばいいな\n永遠に終わらない 青春を\n\n[Chorus]\nShining Days 輝く毎日\n君がいるから 笑顔になれる\nどんな時も 一緒にいよう\n最高の仲間と\n\n[Outro]\nShining Days ずっと続く\nこの瞬間を 忘れない",
+      "bpm": 138,
+      "keyscale": "A major",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 195,
+      "notes": "Electronic anime ending. Dance beats, catchy synth hooks, bright female vocals; high energy.",
+      "source_file": "examples/text2music/example_137.json"
+    },
+    {
+      "caption": "A dreamy electronic J-pop track with ethereal synth pads, glitchy beats, and soft female vocals. Features ambient textures and futuristic soundscapes with themes of digital love and virtual worlds.",
+      "lyrics": "[Intro]\n\n[Verse 1]\nスクリーンの向こう 君がいる\nピクセルの海を 泳いでく\n触れられないけど 感じてる\nデジタルの愛が 溢れ出す\n\n[Pre-Chorus]\n0と1の世界で\n本当の気持ち 見つけた\n\n[Chorus]\nConnect 繋がっていたい\nどんなに遠くても\n電波に乗せて 届けるよ\n私の想いを\n\n[Verse 2]\nアバターの笑顔 本物だよ\n心は嘘を つけないから\nログインするたび ドキドキする\n君に会えるって 思うだけで\n\n[Chorus]\nConnect 繋がっていたい\nどんなに遠くても\n電波に乗せて 届けるよ\n私の想いを\n\n[Outro]\nいつか現実で 会えたなら\nその時も好きって 言えるかな",
+      "bpm": 118,
+      "keyscale": "F# minor",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 215,
+      "notes": "Dreamy electronic J-pop. Ethereal synth pads, glitchy beats, soft female vocals; atmospheric.",
+      "source_file": "examples/text2music/example_143.json"
+    },
+    {
+      "caption": "A melancholic Japanese ballad with gentle piano, soft strings, and emotional female vocals. The arrangement builds gradually with orchestral elements, conveying deep feelings of farewell and nostalgia.",
+      "lyrics": "[Intro]\n\n[Verse 1]\n窓辺に揺れる カーテンの影\n思い出すのは あなたの横顔\n言えなかった言葉が\n今も胸の奥で眠ってる\n\n[Verse 2]\n季節は巡り 桜が散って\nあの日の約束 風に消えた\n握りしめた手のぬくもりだけ\n確かにここに 残ってる\n\n[Chorus]\nさよなら 言えないまま\n時は流れてゆく\n届かない想いを抱いて\n私は歩き続ける\nいつかまた会える日まで\n\n[Verse 3]\n雨の日には あなたを想う\n傘を差し出してくれた あの優しさ\n何気ない日々が\n宝物だったと 今なら分かる\n\n[Chorus]\nさよなら 言えないまま\n時は流れてゆく\n届かない想いを抱いて\n私は歩き続ける\nいつかまた会える日まで\n\n[Bridge]\n星空の下で 願いを込めて\nあなたの幸せを 祈ってる\n\n[Outro]\nさよなら 大好きだった\nありがとう 出会えたこと",
+      "bpm": 68,
+      "keyscale": "D minor",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 229,
+      "notes": "Emotional ballad. Gentle piano, soft strings, emotional female vocals; slow, builds.",
+      "source_file": "examples/text2music/example_133.json"
+    },
+    {
+      "caption": "A gentle Japanese lullaby with music box melodies, soft strings, and tender female vocals. Features soothing harmonies and dreamlike atmosphere perfect for bedtime.",
+      "lyrics": "[Intro]\n\n[Verse 1]\nおやすみ 小さな天使\n今日も一日 頑張ったね\n目を閉じて 夢の世界へ\nママがそばに いるからね\n\n[Verse 2]\n星たちが 見守ってる\n月の光が 包み込む\n怖いものは 何もないよ\n安心して 眠りなさい\n\n[Chorus]\nねんねんころりよ\n夢の中で遊ぼう\n明日になったら\nまた会おうね\n\n[Verse 3]\n大きくなったら\nどんな夢を見るのかな\n何にでもなれるよ\n可能性は無限大\n\n[Outro]\nおやすみなさい\n良い夢を",
+      "bpm": 65,
+      "keyscale": "F major",
+      "timesignature": "3/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 180,
+      "notes": "Gentle lullaby / healing. Music box, soft strings, tender female vocals; 3/4 time, soothing.",
+      "source_file": "examples/text2music/example_150.json"
+    },
+    {
+      "caption": "A romantic J-pop duet with acoustic guitar, gentle piano, and warm male-female vocal harmonies. Features heartfelt lyrics about eternal love with a sweet, wedding-appropriate atmosphere.",
+      "lyrics": "[Intro]\n\n[Verse 1 - Male]\n君と出会った あの日から\n世界が色づき始めた\n何気ない日々が 宝物に変わる\n君がいるだけで\n\n[Verse 2 - Female]\n不器用なあなたの 優しさが\n私の心を 溶かしていく\nそばにいるだけで 安心できる\nあなたがいるから\n\n[Chorus - Duet]\n永遠を誓おう 二人で\nどんな困難も 乗り越えて\n手を繋いで 歩いていこう\nこれからの未来を\n愛してる その言葉を\n何度でも 伝えたい\n\n[Verse 3 - Male]\n喧嘩した夜も 仲直りして\n朝には笑顔で おはようって\n\n[Verse 4 - Female]\nそんな当たり前が 幸せだと\n気づかせてくれた あなたに感謝\n\n[Chorus - Duet]\n永遠を誓おう 二人で\nどんな困難も 乗り越えて\n手を繋いで 歩いていこう\nこれからの未来を\n\n[Outro - Duet]\nありがとう 出会えたこと\nずっと一緒に いようね",
+      "bpm": 76,
+      "keyscale": "C major",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 206,
+      "notes": "Romantic duet. Acoustic guitar, gentle piano, warm male-female harmonies; heartfelt, slow.",
+      "source_file": "examples/text2music/example_139.json"
+    },
+    {
+      "caption": "A mystical Japanese fantasy RPG theme with orchestral arrangements, ethereal choir, and epic brass. Features sweeping melodies evoking magical worlds and heroic adventures.",
+      "lyrics": "[Intro]\n\n[Verse 1]\n古の伝説が 語り継がれる\n選ばれし者よ 目覚めの時\n剣と魔法の 世界へ\n冒険が今 始まる\n\n[Verse 2]\n仲間と出会い 絆を結び\n試練を乗り越え 強くなる\n闇の王を倒すため\n光の勇者よ 立ち上がれ\n\n[Chorus]\n運命の歯車が 回り出す\n伝説は今 紡がれる\n勇気を胸に 進め\n新たなる世界へ\n\n[Bridge]\n\n[Final Chorus]\n運命の歯車が 回り出す\n英雄の物語 始まる\n\n[Outro]",
+      "bpm": 130,
+      "keyscale": "Bb minor",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 231,
+      "notes": "Fantasy / RPG cinematic theme. Orchestral arrangement, ethereal choir, epic brass; mystical.",
+      "source_file": "examples/text2music/example_153.json"
+    },
+    {
+      "caption": "A groovy city pop track with funky bass lines, smooth saxophone, and nostalgic 80s synthesizers. Features laid-back male vocals with a cool, urban nightlife atmosphere reminiscent of classic Japanese city pop.",
+      "lyrics": "[Intro]\n\n[Verse 1]\nネオンが照らす 夜の街を\n一人歩く 金曜の夜\nポケットには 君の写真\nまだ忘れられないんだ\n\n[Pre-Chorus]\nあの頃の二人は\n何も怖くなかった\n\n[Chorus]\nMidnight City 踊り明かそう\n思い出に浸りながら\nグラス傾け 乾杯しよう\n過ぎ去った日々に\nTonight 君を想う\n\n[Verse 2]\nジュークボックスから流れる\n懐かしいあのメロディー\nバーテンダーに話しかけて\n愚痴をこぼす 夜更け\n\n[Chorus]\nMidnight City 踊り明かそう\n思い出に浸りながら\nグラス傾け 乾杯しよう\n過ぎ去った日々に\nTonight 君を想う\n\n[Bridge]\nサックスの音色が\n心に染みる夜さ\n\n[Outro]\nMidnight City\n夜が明けるまで",
+      "bpm": 108,
+      "keyscale": "F major",
+      "timesignature": "4/4",
+      "vocal_language": "Japanese",
+      "duration_sec": 232,
+      "notes": "City pop / nostalgic. Funky bass, smooth saxophone, 80s synths; laid-back groove.",
+      "source_file": "examples/text2music/example_134.json"
+    }
+  ]
+}
